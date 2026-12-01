@@ -11,6 +11,7 @@ import datetime as dt
 import math
 import re
 import tomllib
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -149,6 +150,16 @@ class SwmmBmi(Bmi):
         self._ids[GRID_OUTFALL] = [self._ids[GRID_NODE][i] for i in self._outfalls]
         self._ids[GRID_STORAGE] = [self._ids[GRID_NODE][i] for i in self._storages]
         self._n = {g: len(v) for g, v in self._ids.items()}
+        # SWMM keeps node, outfall and storage statistics only in a model with links (stats.c, stats_open;
+        # routing.c calls stats_updateFlowStats only then). Without links swmm-toolkit's getters for them read
+        # unallocated memory and crash, so the volumes and loads built on them aren't offered.
+        self._has_node_stats = self._n[GRID_LINK] > 0
+        if not self._has_node_stats:
+            warnings.warn(
+                f"{self.inp_path.name} has no links, so SWMM keeps no node, outfall or storage statistics: "
+                "node lateral inflow and flooding volumes, storage losses and outfall loads aren't available",
+                stacklevel=3,
+            )
 
         self.pollutants = ids(E.ObjectType.POLLUT)
         units = _inp.pollutant_units(self._sections)
@@ -256,21 +267,31 @@ class SwmmBmi(Bmi):
             ("sub.infil", GRID_SUBCATCH, "subcatchment_water__infiltration_volume", "m3"),
             ("sub.runoff", GRID_SUBCATCH, "subcatchment_water__runoff_volume", "m3"),
             ("node.total", GRID_NODE, "node_water__total_inflow_volume", "m3"),
-            ("node.lateral", GRID_NODE, "node_water__lateral_inflow_volume", "m3"),
-            ("node.flood", GRID_NODE, "node_water__flooding_volume", "m3"),
             ("out.volume", GRID_OUTFALL, "outfall_water__outflow_volume", "m3"),
-            ("stor.evap", GRID_STORAGE, "storage_water__evaporation_volume", "m3"),
-            ("stor.exfil", GRID_STORAGE, "storage_water__exfiltration_volume", "m3"),
         ]
+        if self._has_node_stats:
+            cum += [
+                ("node.lateral", GRID_NODE, "node_water__lateral_inflow_volume", "m3"),
+                ("node.flood", GRID_NODE, "node_water__flooding_volume", "m3"),
+                ("stor.evap", GRID_STORAGE, "storage_water__evaporation_volume", "m3"),
+                ("stor.exfil", GRID_STORAGE, "storage_water__exfiltration_volume", "m3"),
+            ]
         for key, name in _ROUTING_TERMS:
             cum.append((f"sys.{key}", GRID_SYSTEM, f"drainage_system_water__{name}_volume", "m3"))
         for key, name in _RUNOFF_TERMS:
             cum.append((f"surf.{key}", GRID_SYSTEM, f"land_surface_water__{name}_volume", "m3"))
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
+            if not self._has_node_stats:
+                break
             cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__outflow_mass", LOAD_SI_UNITS[cu]))
         for key, grid, base, units in cum:
             for sfx in SUFFIXES:
                 v[base + sfx] = _Var(grid, units, cumulative=key, suffix=sfx)
+
+        # a variable on a grid with no objects (no subcatchments, no storage units, no gages) isn't offered:
+        # BMI has no zero-length variables
+        for name in [n for n, var in v.items() if self._n[var.grid] == 0]:
+            del v[name]
 
     def _outfall_conc(self, p):
         cu = self._conc_units[p]
@@ -300,6 +321,8 @@ class SwmmBmi(Bmi):
     def _surface_storage(self) -> tuple[float, float]:
         t = S.system_get_runoff_totals()
         a = self._total_area_ft2
+        if a == 0.0:                  # no subcatchments: SWMM's depths are 0/0
+            return 0.0, 0.0
         return self.units.depth_over_area(t.finalStorage, a), self.units.depth_over_area(t.finalSnowCover, a)
 
     def _snapshot(self) -> dict[str, np.ndarray]:
@@ -314,15 +337,16 @@ class SwmmBmi(Bmi):
         snap["sub.infil"] = np.array([u.volume(s.infil) for s in st])
         snap["sub.runoff"] = np.array([u.volume(s.runoff) for s in st])
         nn = self._n[GRID_NODE]
-        ns = [S.node_get_stats(i) for i in range(nn)]
         total = np.array([u.volume(S.node_get_total_inflow(i)) for i in range(nn)])
         snap["node.total"] = total
-        snap["node.lateral"] = np.array([u.volume(s.totLatFlow) for s in ns])
-        snap["node.flood"] = np.array([u.volume(s.volFlooded) for s in ns])
         snap["out.volume"] = total[self._outfalls]
-        ss = [S.storage_get_stats(i) for i in self._storages]
-        snap["stor.evap"] = np.array([u.volume(s.evapLosses) for s in ss])
-        snap["stor.exfil"] = np.array([u.volume(s.exfilLosses) for s in ss])
+        if self._has_node_stats:
+            ns = [S.node_get_stats(i) for i in range(nn)]
+            snap["node.lateral"] = np.array([u.volume(s.totLatFlow) for s in ns])
+            snap["node.flood"] = np.array([u.volume(s.volFlooded) for s in ns])
+            ss = [S.storage_get_stats(i) for i in self._storages]
+            snap["stor.evap"] = np.array([u.volume(s.evapLosses) for s in ss])
+            snap["stor.exfil"] = np.array([u.volume(s.exfilLosses) for s in ss])
         rt = S.system_get_routing_totals()
         for key, _ in _ROUTING_TERMS:
             snap[f"sys.{key}"] = np.array([u.volume(getattr(rt, key))])
@@ -331,12 +355,17 @@ class SwmmBmi(Bmi):
         snap["sys.pctError"] = np.array([rt.pctError])
         ro = S.system_get_runoff_totals()
         a = self._total_area_ft2
+
+        def surf(key):
+            # with no subcatchments SWMM's runoff depths are 0/0; there is no land surface
+            return np.array([u.depth_over_area(getattr(ro, key), a) if a > 0.0 else 0.0])
+
         for key, _ in _RUNOFF_TERMS:
-            snap[f"surf.{key}"] = np.array([u.depth_over_area(getattr(ro, key), a)])
+            snap[f"surf.{key}"] = surf(key)
         for key in ("initStorage", "finalStorage", "initSnowCover", "finalSnowCover"):
-            snap[f"surf.{key}"] = np.array([u.depth_over_area(getattr(ro, key), a)])
+            snap[f"surf.{key}"] = surf(key)
         snap["surf.pctError"] = np.array([ro.pctError])
-        if self.pollutants:
+        if self.pollutants and self._has_node_stats:
             os_ = [S.outfall_get_stats(i) for i in self._outfalls]
             for p, cu in enumerate(self._conc_units):
                 if cu == "#/L":
@@ -481,7 +510,7 @@ class SwmmBmi(Bmi):
         return tuple(self._vars)
 
     def get_input_var_names(self) -> tuple[str, ...]:
-        return (INPUT_INFLOW, INPUT_RAIN)
+        return tuple(n for n in (INPUT_INFLOW, INPUT_RAIN) if n in self._vars)
 
     def get_input_item_count(self) -> int:
         return len(self.get_input_var_names())
@@ -563,6 +592,8 @@ class SwmmBmi(Bmi):
         src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
         if not np.all(np.isfinite(src)):
             raise ValueError(f"{name}: values must be finite")
+        if name not in self.get_input_var_names():
+            raise KeyError(f"{name!r} isn't an input; inputs are {self.get_input_var_names()}")
         if name == INPUT_INFLOW:
             for i, q in zip(inds, src):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))
