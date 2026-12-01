@@ -281,6 +281,8 @@ class SwmmBmi(Bmi):
         for key, name in _RUNOFF_TERMS:
             cum.append((f"surf.{key}", GRID_SYSTEM, f"land_surface_water__{name}_volume", "m3"))
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
+            cum.append((f"sub.load.{p}", GRID_SUBCATCH, f"subcatchment_water_{slug}__washoff_mass", LOAD_SI_UNITS[cu]))
+        for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
             if not self._has_node_stats:
                 break
             cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__outflow_mass", LOAD_SI_UNITS[cu]))
@@ -336,6 +338,10 @@ class SwmmBmi(Bmi):
         snap["sub.evap"] = np.array([u.volume(s.evap) for s in st])
         snap["sub.infil"] = np.array([u.volume(s.infil) for s in st])
         snap["sub.runoff"] = np.array([u.volume(s.runoff) for s in st])
+        if self.pollutants and nsub:
+            w = [S.subcatch_get_pollutant(i, E.SubcatchPollutant.TOTAL_LOAD) for i in range(nsub)]
+            for p, cu in enumerate(self._conc_units):
+                snap[f"sub.load.{p}"] = np.array([u.subcatchment_load(w[i][p], cu) for i in range(nsub)])
         nn = self._n[GRID_NODE]
         total = np.array([u.volume(S.node_get_total_inflow(i)) for i in range(nn)])
         snap["node.total"] = total
@@ -369,7 +375,7 @@ class SwmmBmi(Bmi):
             os_ = [S.outfall_get_stats(i) for i in self._outfalls]
             for p, cu in enumerate(self._conc_units):
                 if cu == "#/L":
-                    loads = [u.load_internal(10.0 ** o.get_totalLoad(p), cu) for o in os_]
+                    loads = [u.load_internal(u.count_from_log(o.get_totalLoad(p)), cu) for o in os_]
                 else:
                     loads = [u.load(o.get_totalLoad(p), cu) for o in os_]
                 snap[f"out.load.{p}"] = np.array(loads)

@@ -215,6 +215,7 @@ coordinates, or NaN where it has none.
 | `subcatchment_water__{precipitation,runon,evaporation,infiltration,runoff}_volume` | 0 | m3 |
 | `node_water__{total_inflow,lateral_inflow,flooding}_volume` | 1 | m3 |
 | `outfall_water__outflow_volume` | 2 | m3 |
+| `subcatchment_water_<pollutant>__washoff_mass` | 0 | kg (count) |
 | `outfall_water_<pollutant>__outflow_mass` | 2 | kg (count) |
 | `storage_water__{evaporation,exfiltration}_volume` | 3 | m3 |
 | `drainage_system_water__{dry_weather_inflow,wet_weather_inflow,groundwater_inflow,rdii_inflow,external_inflow,flooding,outflow,evaporation,exfiltration}_volume` | 6 | m3 |

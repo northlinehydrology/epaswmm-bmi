@@ -46,6 +46,14 @@ The toolkit's getters convert differently, and some don't convert at all:
 - Calling `system_get_routing_totals()` or `system_get_runoff_totals()` during a run also recomputes SWMM's
   continuity error and final storage. That is harmless: SWMM computes both again at the end.
 
+- `subcatch_get_pollutant(TOTAL_LOAD)` is converted twice, a bug in swmm-toolkit 0.17.0. SWMM keeps a
+  subcatchment's washoff load already in lb or kg (`surfqual.c`: concentration times volume times `mcf`), and its
+  washoff table prints that. The toolkit multiplies it by `LperFT3 * mcf` again (`toolkit.c`, `SM_SUBCTOTALLOAD`),
+  about 3.5e4 times too large in an SI model and 3.6e5 in a U.S. one. The wrapper divides that back out
+  (`Units.subcatchment_load`) and checks the result against the washoff table (`test_washoff_against_report`).
+- **Count pollutants (#/L).** SWMM returns loads as log10 through its `LOG10` macro, which leaves 0 as 0. So a load
+  read back as 0 is taken as no load. A load of exactly one count would read the same.
+
 There is no toolkit call for the quality routing totals or for the groundwater totals (see `groundwater-hooks.md`).
 There is none for a pollutant's units or for map coordinates either; the wrapper reads those two from the `.inp`.
 

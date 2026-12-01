@@ -122,6 +122,25 @@ class Units:
         internal = x / (SWMM_L_PER_FT3 * mcf)          # (concentration units) * ft3
         return self.load_internal(internal, conc_units)
 
+    def subcatchment_load(self, x, conc_units: str):
+        """A subcatchment's washoff load as swmm-toolkit 0.17.0 returns it -> kg (counts).
+
+        SWMM keeps it already in lb or kg (``surfqual.c``: concentration x volume x mcf), and
+        prints that in its washoff table. The toolkit's ``SM_SUBCTOTALLOAD`` multiplies it by
+        LperFT3 * mcf again (``toolkit.c``), so that is undone here first. Counts come back as
+        log10 of the same double-converted number.
+        """
+        if conc_units == "#/L":
+            return self.count_from_log(x) / SWMM_L_PER_FT3
+        mcf = self._ucf("MASS") / (1000.0 if conc_units == "UG/L" else 1.0)
+        swmm_mass = x / (SWMM_L_PER_FT3 * mcf)         # lb or kg, as SWMM's report prints it
+        return swmm_mass / self._ucf("MASS") * MG_TO_KG  # its mg (ug for UG/L, scaled the same way) -> kg
+
+    @staticmethod
+    def count_from_log(x):
+        """SWMM's LOG10 of a count, back to the count. SWMM's LOG10 leaves 0 as 0 (macros.h)."""
+        return 0.0 if x == 0.0 else 10.0 ** x
+
     @staticmethod
     def load_internal(internal, conc_units: str):
         """Concentration units times ft3 (SWMM's internal load) -> kg (counts)."""
