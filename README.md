@@ -1,1 +1,416 @@
 # epaswmm-bmi
+
+[![test](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml)
+
+A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for EPA SWMM 5, the Storm Water Management
+Model. It runs on [swmm-toolkit](https://github.com/pyswmm/swmm-python)'s solver, the one
+[pyswmm](https://github.com/pyswmm/pyswmm) uses.
+
+**epaswmm-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency.** It is named for EPA
+SWMM so that people looking for that model can find and install it, and it will be renamed if EPA asks.
+
+The wrapper does four things for a model that has to be coupled to others:
+
+- **SI units.** Every value goes in and out in SI, converted with exact factors from whatever the model's
+  FLOW_UNITS are (CFS, GPM, MGD, CMS, LPS or MLD).
+- **Volumes as well as rates.** Each term of SWMM's water balance is available per object and for the whole
+  system, three ways: since the run's start, since a mark, and over the last update.
+- **Pollutant loads.** Outfall concentrations and loads, as masses.
+- **Stepping that lands.** `update_until` lands exactly on a time, so a day's volumes split at midnight.
+
+With these, a driver that steps several models one day at a time, such as
+[Basin Ledger](https://github.com/northlinehydrology/basinledger), can book SWMM's daily water and loads in a ledger
+that must conserve.
+
+**Status:** 0.1.0, not yet released to PyPI. It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
+([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
+
+- the suite: 118 tests, run on a three-day test campus written in all six flow units, the same campus in winter
+  (snow, RDII, an LID, a pump under a control rule), and seven public models (EPA's examples and pyswmm's test
+  models);
+- CSDMS's BMI conformance tests, on the campus and on each public model;
+- the wheel installed on its own.
+
+[docs/swmm-notes.md](docs/swmm-notes.md) covers the SWMM behaviour it accounts for, including two bugs in
+swmm-toolkit 0.17.0 that the wrapper works around.
+
+## Why
+
+SWMM is the standard model for urban drainage: roofs and paving, pipes, ponds, outfalls, at time steps of seconds
+to minutes. A basin model works in days and square kilometres. To nest a site inside a basin, the two must exchange
+water and mass:
+
+- the outfall's water and loads into the stream;
+- the infiltration into the aquifer below.
+
+The exchange has to conserve. That takes volumes integrated the way SWMM integrates them, split at the same instant
+the basin model's day ends, in units both sides agree on. SWMM's own APIs give instantaneous rates in the model's
+units, and cumulative totals in a mix of units (some converted, some not), on two clocks (runoff and routing).
+
+## What it shows
+
+From `examples/tour.py`, on the test campus: three subcatchments, a pond, two outfalls and two storms, the second
+across midnight.
+
+![Figure 1. Two outfalls at every 30 s routing step, split into days at midnight](docs/figures/tour-outfalls.png)
+
+*Each outfall's flow at every routing step SWMM takes, and the day's volume as a ledger books it: `mark()` at
+midnight, `update_until` the next midnight, then the outfall volume since the mark. The second storm runs across
+midnight, so its water is split exactly at 48 h.*
+
+The same run a day at a time, in m³ (TSS in kg). Every number is a day's volume or load since the mark:
+
+| Day | Rain | Infiltration | Evaporation | Dry weather + groundwater in | Outfalls | Flooded | Pond seepage | TSS out (kg) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 5,200 | 1,249 | 98 | 365 | 4,319 | 244 | 52 | 169.1 |
+| 2 | 569 | 243 | 13 | 405 | 561 | 0 | 4 | 50.4 |
+| 3 | 731 | 312 | 60 | 438 | 935 | 0 | 14 | 59.2 |
+
+Over the run, the land surface's residual is −0.37 m³ and the drainage system's −0.60 m³: SWMM's own continuity
+errors, −0.006% and −0.010%, which the wrapper reproduces rather than adds to.
+
+```bash
+uv run --group examples python examples/tour.py     # the figure and the table
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+  subgraph PY["Your Python code"]
+    D["driver: mark(), update_until(midnight),<br/>get_value(..._since_mark), set_value()"]
+    B["SwmmBmi<br/>(BMI 2.0, bmipy)"]
+    D --> B
+  end
+  subgraph TK["swmm-toolkit 0.17 (SWMM 5.2.4, in process)"]
+    S["swmm_step / swmm_stride"]
+    G["results, stats, continuity totals"]
+    I["node inflow, gage rain"]
+  end
+  B -- "SI to the model's units, exactly" --> I
+  B --> S
+  G -- "the model's units to SI, exactly" --> B
+```
+
+- **Units.** SWMM computes in U.S. units internally (ft, s, ft3) and converts on the way in and out with factors it
+  rounds (a cubic metre is 1/0.02832 ft3). The wrapper undoes SWMM's own factor, back to the internal value, and
+  converts that to SI exactly (`units.py`). A value set reaches SWMM as exactly what was set.
+- **Volumes.** At each update the wrapper reads SWMM's cumulative totals and keeps three baselines: the run's start,
+  the last `mark()`, and the state before the last update. The volumes are SWMM's own sums, never the wrapper's
+  integral of rates, so they agree with SWMM's continuity report.
+- **Stepping.** `update()` is one SWMM routing step. `update_until(t)` calls `swmm_stride`, which cuts SWMM's last
+  routing step so the run lands exactly on `t`.
+
+## Install
+
+```bash
+pip install epaswmm-bmi            # once released; or: uv add epaswmm-bmi
+```
+
+It needs Python 3.11 or later. swmm-toolkit brings SWMM as a wheel for Linux, macOS and Windows, so no compiler is
+needed. Until the first release, install from GitHub:
+
+```bash
+pip install "epaswmm-bmi @ git+https://github.com/northlinehydrology/epaswmm-bmi"
+```
+
+On macOS, if Python is killed on import after swmm-toolkit is installed, ad-hoc sign its libraries:
+
+```bash
+for f in .venv/lib/python3.*/site-packages/swmm/toolkit/*.{so,dylib}; do codesign --force -s - "$f"; done
+```
+
+### From a source checkout
+
+For development and the tests, with [uv](https://docs.astral.sh/uv/):
+
+```bash
+git clone https://github.com/northlinehydrology/epaswmm-bmi && cd epaswmm-bmi
+uv sync
+uv run pytest                                  # the suite, a few seconds
+uv run python tools/bmi_conformance.py         # CSDMS's BMI conformance tests
+uv run python tools/check_wheel.py             # the wheel, installed alone, against the suite
+```
+
+## Using it
+
+An `.inp` file is the config:
+
+```python
+import numpy as np
+from epaswmm_bmi import SwmmBmi
+
+m = SwmmBmi()
+m.initialize("campus.inp")
+print(m.get_time_units())                  # s since 2026-06-01 00:00:00
+
+out = np.empty(m.get_grid_size(m.get_var_grid("outfall_water__outflow_volume")))
+while m.get_current_time() < m.get_end_time():
+    m.mark()                               # the day starts here
+    m.update_until(m.next_midnight())      # SWMM's own steps, the last cut at midnight
+    m.get_value("outfall_water__outflow_volume_since_mark", out)   # m3 per outfall, this day
+m.finalize()                               # SWMM writes its report
+```
+
+Or a TOML file, to put the report and output files elsewhere:
+
+```toml
+inp = "campus.inp"
+run_dir = "runs/a"      # campus.rpt and campus.out go here
+report = true           # SWMM's report at finalize (the default)
+last_update = true      # false drops the *_last_update volumes (see Performance)
+```
+
+`examples/daily.py` runs the test campus a day at a time and prints each day's water:
+
+```bash
+uv run python examples/daily.py CFS
+```
+
+### Putting water in
+
+```python
+from epaswmm_bmi import INPUT_INFLOW, INPUT_RAIN
+
+j = m.get_object_index(INPUT_INFLOW, "J3")
+m.set_value_at_indices(INPUT_INFLOW, np.array([j]), np.array([day_volume / 86400.0]))   # m3/s
+m.mark(); m.update_until(m.next_midnight())
+took = np.empty(1)
+m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)          # what SWMM took
+```
+
+**Inflow at a node** (`node_water__external_inflow_volume_flow_rate`, m3/s):
+
+- It is added to any inflow the `.inp` gives the node, and holds until set again.
+- SWMM ramps a change in over one routing step, so a day's volume differs from the rate times the day by half a
+  step times the change. The difference comes back when the rate changes again.
+- Book what SWMM took, not what was set.
+
+**Rain at a gage** (`rain_gage_water__precipitation_leq-volume_flux`, m/s):
+
+- It replaces the gage's own series from then on, and holds until set again.
+
+### Same model, any units
+
+The test model, written in each of the six flow units, gives the same SI balance to about 1e-4. The difference is
+SWMM's: it read each version's inputs with differently rounded factors. Setting 0.01 m3/s at a node puts the same
+water into all six, to 1e-12.
+
+## Variables
+
+Grids are point sets, one per kind of SWMM object, in the order of the `.inp`. `object_ids(grid)` gives the names,
+and `get_object_index(var, name)` gives a name's index. `get_grid_x` and `get_grid_y` give the `.inp`'s map
+coordinates, or NaN where it has none.
+
+| Grid | Objects |
+|---|---|
+| 0 | subcatchments |
+| 1 | nodes, all kinds |
+| 2 | outfalls |
+| 3 | storage units |
+| 4 | rain gages |
+| 5 | links |
+| 6 | the system (one value) |
+
+**Rates and states** (instantaneous, at the current time):
+
+| Variable | Grid | Units |
+|---|---|---|
+| `subcatchment__area` | 0 | m2 |
+| `subcatchment_water__precipitation_leq-volume_flux` | 0 | m s-1 |
+| `subcatchment_water__evaporation_volume_flux` | 0 | m s-1 |
+| `subcatchment_water__infiltration_volume_flux` | 0 | m s-1 |
+| `subcatchment_water__runon_volume_flow_rate`, `..._runoff_volume_flow_rate` | 0 | m3 s-1 |
+| `node_water__depth`, `node_water__hydraulic_head` | 1 | m |
+| `node_water__volume` | 1 | m3 |
+| `node_water__total_inflow_volume_flow_rate`, `..._lateral_inflow_...`, `..._outflow_...`, `..._flooding_volume_flow_rate` | 1 | m3 s-1 |
+| `node_water__external_inflow_volume_flow_rate` (input) | 1 | m3 s-1 |
+| `outfall_water__outflow_volume_flow_rate` | 2 | m3 s-1 |
+| `outfall_water_<pollutant>__mass_concentration` | 2 | kg m-3 (count m-3) |
+| `outfall_water_<pollutant>__mass_flow_rate` (flow times concentration) | 2 | kg s-1 |
+| `storage_water__volume`, `storage_water__depth` | 3 | m3, m |
+| `rain_gage_water__precipitation_leq-volume_flux` (input) | 4 | m s-1 |
+| `link_water__volume_flow_rate`, `link_water__depth`, `link_water__volume` | 5 | m3 s-1, m, m3 |
+| `drainage_system_water__stored_volume` (nodes and links) | 6 | m3 |
+| `land_surface_water__stored_volume`, `land_surface_snow__stored_water_volume` | 6 | m3 |
+
+**Volumes and masses.** Each comes three ways:
+
+- as named: since the run's start;
+- with `_since_mark`: since the last `mark()`;
+- with `_last_update`: over the last `update()` or `update_until()`; dropped by `last_update=False`.
+
+| Variable | Grid | Units |
+|---|---|---|
+| `subcatchment_water__{precipitation,runon,evaporation,infiltration,runoff}_volume` | 0 | m3 |
+| `node_water__{total_inflow,lateral_inflow,flooding}_volume` | 1 | m3 |
+| `outfall_water__outflow_volume` | 2 | m3 |
+| `subcatchment_water_<pollutant>__washoff_mass` | 0 | kg (count) |
+| `outfall_water_<pollutant>__outflow_mass` | 2 | kg (count) |
+| `storage_water__{evaporation,exfiltration}_volume` | 3 | m3 |
+| `drainage_system_water__{dry_weather_inflow,wet_weather_inflow,groundwater_inflow,rdii_inflow,external_inflow,flooding,outflow,evaporation,exfiltration}_volume` | 6 | m3 |
+| `land_surface_water__{precipitation,runon,evaporation,infiltration,runoff,lid_drain,snow_removal}_volume` | 6 | m3 |
+
+`<pollutant>` is the pollutant's name in lower case, with any run of other characters made a hyphen (`TSS` becomes
+`tss`).
+
+`continuity()` returns SWMM's runoff and routing continuity since the start, in m3:
+
+- every term SWMM's report lists;
+- the residual those terms leave;
+- SWMM's own error percentage.
+
+The tests check that the residual over the inflow is SWMM's error, to 1e-9.
+
+## Performance
+
+`tools/time_large.py` times a chain of 500 subcatchments, 500 junctions and 500 pipes over two days (dynamic wave,
+variable step, one pollutant), on an Apple silicon Mac:
+
+| Run | Time |
+|---|---|
+| SWMM alone, two days | 2.77 s |
+| The wrapper a day at a time (`mark`, `update_until(midnight)`, read the day's volumes) | 2.79 s |
+| The first 6 hours, 721 steps by `update()`: SWMM alone | 0.07 s |
+| ... the wrapper | 1.26 s |
+| ... the wrapper with `last_update=False` | 0.08 s |
+
+A day at a time costs nothing that matters: the wrapper reads SWMM's totals twice a day. Stepping by `update()`, it
+reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi(last_update=False)` (or
+`last_update = false` in the TOML) drops them and stops the reads.
+
+## Strengths
+
+- **The same numbers as SWMM's report.** The volumes are SWMM's own totals, converted exactly. The tests compare
+  them with SWMM's continuity report in all six flow units, within the report's printed precision.
+- **Nothing lost at a day's end.** The drainage side splits exactly at midnight, with SWMM's last routing step cut
+  there. Every variable's daily volumes sum to the run's total, to 1e-12.
+- **No extra cost for a day.** `update_until` takes SWMM's own steps (seconds or minutes) inside the day, and the
+  wrapper reads SWMM's totals once at each end.
+- **Per-object volumes add up to the system totals,** so a ledger can book either.
+
+## Weaknesses and limits
+
+- **One model per process.** swmm-toolkit holds the model in global memory. A second open model is refused. Run
+  several SWMM sites in several processes.
+- **Two clocks.** Subcatchment volumes (rain, infiltration, evaporation, runoff) come from SWMM's runoff clock,
+  which can be ahead of the routing clock by up to one runoff step. They split at midnight exactly only when the
+  runoff steps land on midnight: WET_STEP and DRY_STEP divide a day, and rain and evaporation change on that grid.
+  Otherwise up to one runoff step moves into the next day; nothing is lost. See
+  [docs/swmm-notes.md](docs/swmm-notes.md).
+- **Cut steps.** With a variable routing step, or a fixed one that doesn't divide the interval, cutting the last step
+  at the target makes a slightly different run of the same model than an uncut one. With a fixed step that divides
+  the day, it's the same run, bit for bit.
+- **No groundwater state.** SWMM's aquifer (water table, deep percolation, per-subcatchment groundwater flow) can't
+  be read or set through any of SWMM's Python APIs. See [docs/groundwater-hooks.md](docs/groundwater-hooks.md) for
+  what exists and what a patch would be.
+- **Pinned.** Tied to swmm-toolkit 0.17.x. Some of SWMM's totals come back from the toolkit unconverted, and the
+  wrapper relies on knowing which.
+- **Models without links.** SWMM keeps no node, outfall or storage statistics for them, and swmm-toolkit's calls
+  for them crash. The wrapper skips those calls and leaves out the variables built on them, with a warning.
+- **Not offered yet:** quality at nodes other than outfalls; LID-level results; saving and restoring state.
+- **`get_value_ptr` isn't supported.** SWMM's values aren't held in Python arrays.
+
+## Gotchas
+
+- **SWMM's report differs slightly from the wrapper,** where SWMM's rounded factors show:
+  - an SI model's m3 and hectare-metre figures are 0.011% high;
+  - a U.S. model's loads in pounds are 0.074% low;
+  - a U.S. model's areas are 0.0037% larger inside SWMM than the acres given.
+- **Seepage bug in SI models.** SWMM 5.2.4 gives a FUNCTIONAL, CYLINDRICAL, CONICAL or PYRAMIDAL storage unit too
+  small a seepage bottom area in an SI model. Use a TABULAR curve, or U.S. units ([docs/swmm-notes.md](docs/swmm-notes.md)).
+- **Different integrations.** Outfall loads are summed as flow times concentration at the end of each step. Volumes
+  are summed as trapezoids. A day's load over its volume is close to, not exactly, a flow-weighted mean.
+- **Integer seconds.** `update_until` needs whole seconds from the current time.
+- **Times are seconds since the model's start.** `start_datetime` and `next_midnight()` help with calendar days.
+
+## Coupling to Basin Ledger
+
+[docs/basinledger-coupling.md](docs/basinledger-coupling.md) proposes how SWMM nests as a site model in Basin
+Ledger:
+
+- SWMM replaces the surface model on a campus footprint;
+- it steps at its own minutes up to each day's end;
+- each outfall's volume and loads enter the receiving channel as one ledger exchange;
+- infiltration goes to MODFLOW 6 cells.
+
+It also proposes a demo on a campus in the Plaster Creek example. Nothing has been built in Basin Ledger yet.
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+CI (`.github/workflows/test.yml`) runs on Ubuntu, macOS 15 and Windows:
+
+- on every push: the suite, CSDMS's BMI conformance tests on the campus in U.S. and SI units and on each public
+  model, the examples, and the wheel installed alone into a new environment and run against the suite;
+- nightly: the newest release of every dependency on Python 3.11 and 3.14, and the newest swmm-toolkit past the
+  pin, as an early warning.
+
+The conformance run (`tools/bmi_conformance.py`) is bmi-tester's stages 1 to 3 (938 checks), less three that
+don't know BMI 2.0's `points` grid type.
+
+The test model (`tests/models.py`) is a small campus written in any flow unit, from the same SI parameters:
+
+- three subcatchments with Horton infiltration;
+- a lawn over an aquifer that feeds a junction;
+- a pond with evaporation, seepage and an initial depth;
+- a junction that floods;
+- dry-weather flow with a pollutant;
+- two outfalls;
+- two pollutants (TSS in mg/L, TP in µg/L);
+- two storms, the second across midnight.
+
+Every term of SWMM's water balance is non-zero.
+
+Two more sets of models, so the tests aren't only on a model written for them:
+
+- **The campus in winter** (`features_inp`): snow with plowing, RDII, a bioretention cell with an underdrain, a pump
+  under a control rule, and an E. coli count pollutant, in dynamic and kinematic wave, CMS and CFS.
+- **Seven public models** in `tests/data`: EPA's Examples 1 to 3 and the street-inlet example from swmm-toolkit's
+  tests, and three of pyswmm's test models (sources and licenses in `tests/data/README.md`). Between them they bring
+  kinematic wave, pumps, weirs, street inlets, LIDs, MGD units, a model with no links and one with no
+  subcatchments.
+
+| File | Checks |
+|---|---|
+| `test_balance.py` | The run's balance against SWMM's continuity report, in all six flow units. The residual reproduces SWMM's error. Objects sum to system totals. Six-unit agreement. Daily volumes sum to the run's |
+| `test_units.py` | Each conversion. A set inflow and set rain are the same water in all six units |
+| `test_stepping.py` | Midnight landings with a 37 s step and with a variable step. Step-by-step equals day-by-day. Drainage volumes split exactly at midnight. The runoff clock. Bad times |
+| `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
+| `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
+| `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold |
+| `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
+
+## Prior work
+
+[eWaterCycle's swmm-bmi](https://github.com/eWaterCycle/swmm-bmi) (Apache-2.0) is an earlier BMI for SWMM on
+pyswmm, about 300 lines, and we read it as a reference. It gives instantaneous rates (subcatchment runoff, node
+depth and flooding, link flow, precipitation), with node inflow and rain as inputs. It labels flows and depths in SI
+but passes SWMM's values through unconverted, so a CFS model's flows are reported in cfs under an m3 s-1 label. It
+has no volumes, groundwater, quality or tests. epaswmm-bmi was written separately and takes no code from it.
+
+Thanks also to:
+
+- the pyswmm and swmm-toolkit developers, whose toolkit API this runs on;
+- EPA, for SWMM and its open source;
+- Erukubami, Farnum and Voter (2026), whose
+  [Bowers Beach SWMM to MODFLOW 6 coupling](https://www.hydroshare.org/resource/967c100072ac412589ccfd26e57b7975/)
+  showed which groundwater hooks such a coupling needs.
+
+## AI use
+
+epaswmm-bmi was designed and directed by Andrew Sommerlot and built with an AI coding assistant (Claude, by
+Anthropic), which wrote most of the code, tests and documentation under his direction and review.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Supported swmm-toolkit
+versions and how a new one is added are in [COMPATIBILITY.md](COMPATIBILITY.md).
+
+## Citing, license
+
+BSD 3-Clause (see LICENSE), copyright Andrew Sommerlot. SWMM itself is public domain software from EPA; swmm-toolkit
+and pyswmm carry their own licenses. Citation details are in [CITATION.cff](CITATION.cff).

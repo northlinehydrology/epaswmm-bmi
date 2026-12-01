@@ -1,0 +1,165 @@
+# SWMM behaviour the wrapper accounts for
+
+These notes cover SWMM 5.2.4 as built in swmm-toolkit 0.17.0 (the OpenWaterAnalytics solver, commit `ebbce38`).
+Each item was found while building the wrapper, and the tests hold most of them.
+
+## Units
+
+SWMM computes internally in U.S. units (ft, s, ft3), whatever the model's FLOW_UNITS. It converts inputs when it
+reads them and outputs when it reports, using the factors in `swmm5.c` (`Ucf`, `Qcf`), `consts.h` (`LperFT3`) and
+`landuse.c` (`mcf`). Several of those factors are rounded:
+
+| Factor | SWMM | Exact | Effect |
+|---|---|---|---|
+| m3 per ft3 (`Ucf[VOLUME]`, SI) | 0.02832 | 0.028316846592 | An SI model's m3 and hectare-metre figures in SWMM's report are 0.011% above the internal volume |
+| cms per cfs (`Qcf[CMS]`) | 0.02832 | 0.028316846592 | A flow given in CMS enters SWMM 0.011% low (0.002 cms is held as 0.0019998 m3/s) |
+| L/s per cfs (`Qcf[LPS]`), litres per ft3 (`LperFT3`) | 28.317 | 28.316846592 | 5.4 parts per million |
+| MLD per cfs (`Qcf[MLD]`) | 2.4466 | 2.4465755 | 10 parts per million |
+| acres per ft2 (`Ucf[LANDAREA]`, U.S.) | 2.2956e-5 | 2.2956841e-5 | A U.S. model's areas are 0.0037% larger inside SWMM than the acres given |
+| lb per mg (`Ucf[MASS]`, U.S.) | 2.203e-6 | 2.2046226e-6 | Pollutant loads in a U.S. model's report, in pounds, are 0.074% low |
+
+The wrapper takes the internal value as the true one: it undoes SWMM's factor and converts to SI with exact
+factors (`units.py`). So:
+
+- A U.S. and an SI version of the same model agree to about 1e-4 in the wrapper. They aren't quite the same model,
+  because SWMM read their inputs with different rounding (`test_cross_unit_agreement`).
+- A volume or load the wrapper reports can differ from SWMM's report by the amounts in the table. The tests compare
+  against the report with SWMM's own factors where the report used them.
+- A value set through the wrapper reaches SWMM exactly: 0.01 m3/s set at a node is the same water in all six flow
+  units (`test_set_inflow_is_the_same_water_in_every_unit`).
+
+## What the toolkit's totals are in
+
+The toolkit's getters convert differently, and some don't convert at all:
+
+- `system_get_routing_totals()`:
+  - inflows, outflows and losses are in ft3 (U.S.) or m3 (SI);
+  - `initStorage`, `finalStorage` and `reacted` are copied unconverted, in ft3, for every model.
+- `system_get_runoff_totals()`: every term is a depth (in or mm) over the total subcatchment area.
+- `subcatch_get_stats()`:
+  - `precip` is a depth;
+  - `runon`, `evap`, `infil` and `runoff` are volumes.
+- `node_get_total_inflow()` starts from the node's initial volume (`massbal.c`, `NodeInflow[j] = Node[j].newVolume`).
+  The wrapper subtracts the value at the start.
+- `outfall_get_stats().totalLoad` is in lb or kg (pounds by SWMM's rounded factor). For a count pollutant it is the
+  log10 of the internal value.
+- Calling `system_get_routing_totals()` or `system_get_runoff_totals()` during a run also recomputes SWMM's
+  continuity error and final storage. That is harmless: SWMM computes both again at the end.
+
+- `subcatch_get_pollutant(TOTAL_LOAD)` is converted twice, a bug in swmm-toolkit 0.17.0. SWMM keeps a
+  subcatchment's washoff load already in lb or kg (`surfqual.c`: concentration times volume times `mcf`), and its
+  washoff table prints that. The toolkit multiplies it by `LperFT3 * mcf` again (`toolkit.c`, `SM_SUBCTOTALLOAD`),
+  about 3.5e4 times too large in an SI model and 3.6e5 in a U.S. one. The wrapper divides that back out
+  (`Units.subcatchment_load`) and checks the result against the washoff table (`test_washoff_against_report`).
+- **Count pollutants (#/L).** SWMM returns loads as log10 through its `LOG10` macro, which leaves 0 as 0. So a load
+  read back as 0 is taken as no load. A load of exactly one count would read the same.
+
+There is no toolkit call for the quality routing totals or for the groundwater totals (see `groundwater-hooks.md`).
+There is none for a pollutant's units or for map coordinates either; the wrapper reads those two from the `.inp`.
+
+## How SWMM integrates
+
+- **Drainage system volumes** (routing totals, node inflow volumes, outfall volumes) are trapezoids over each
+  routing step. `routing_execute` calls `massbal_updateRoutingTotals` for half a step with the previous step's rates
+  and again for half a step with the new ones (`test_drainage_volumes_split_exactly_at_midnight`).
+- **Outfall loads** are rectangles: `inflow * concentration * step`, with both values from the end of the step
+  (`stats_updateNodeStats`). So an outfall's load over a day, divided by its volume, is close to but not exactly a
+  flow-weighted mean concentration (`test_loads_are_concentration_times_flow_integrated`).
+- **An inflow set at a node** ramps in over the next routing step, as a trapezoid from the old rate. A day's volume
+  differs from the rate times the day by half a step times the change. The change comes back when the rate changes
+  again, so the run's total is exact (`test_inflow_holds_until_set_again`). A ledger books what SWMM took, read back
+  from `drainage_system_water__external_inflow_volume_since_mark`. The half-step difference is water in transit.
+
+## Per-object totals against the system's
+
+The objects' volumes add up to the system's terms, with these exceptions. Each is SWMM's own bookkeeping, held by
+`tests/test_models.py`:
+
+- **Runoff and LIDs.** A subcatchment's runoff total (`subcatch_get_stats().runoff`) includes its LIDs'
+  underdrain flow, wherever the drain goes. The system's runoff total books that water apart, as "LID Drainage". So
+  the subcatchments' runoff sums to the system's runoff plus its LID drainage.
+- **Flooding.** A node's flooded volume (`NodeStats.volFlooded`) is summed as overflow times step, at each step's
+  end. The system's flooding loss is a trapezoid. Over a run they agree to a few parts per million. With street
+  inlets, flooded water re-enters the system, so the nodes count flooding the system never loses.
+- **Storage losses.** A storage unit's evaporation and seepage (`StorageStats`) are also summed at each step's end,
+  the system's as a trapezoid. They agree to about 1e-4 over a run.
+- **Outflow.** The outfalls' volumes sum to no more than the system's outflow. SWMM also counts water leaving at a
+  node with nowhere to send it.
+
+For a ledger: book a node's or a unit's share from these, and the system's total from the continuity terms.
+
+## Models SWMM doesn't keep statistics for
+
+- **No links.** SWMM allocates node, outfall and storage statistics only when a model has links (`stats.c`,
+  `stats_open`), and updates them only then (`routing.c`). Without links, swmm-toolkit 0.17.0's `node_get_stats`,
+  `storage_get_stats` and `outfall_get_stats` read unallocated memory and crash the process (a segmentation fault;
+  EPA's Example 2 has no links). The wrapper doesn't call them in such a model, and leaves out the variables built on
+  them, with a warning: node lateral inflow and flooding volumes, storage losses, and outfall loads. Outfall volumes
+  still come from SWMM's mass balance, which is kept.
+- **No subcatchments.** The runoff totals are depths over the total subcatchment area, 0/0 with none. The wrapper
+  gives zeros. SWMM's report has no runoff table then.
+- **Empty grids.** A grid with no objects (no subcatchments, storage units or gages) gets no variables, since BMI
+  has no zero-length variable. bmi-tester checks it.
+
+## SWMM's continuity error
+
+SWMM computes its error as 100 × (1 − outflow / inflow), except that an imbalance under 1 ft3 is reported as
+`TINY` (1e-6 %) (`massbal_getRunoffError`, `massbal_getFlowError`). The wrapper's `continuity()` passes SWMM's
+figure on as it is; its residual is the actual imbalance.
+
+## Two clocks
+
+SWMM computes runoff ahead of routing. Before each routing step, `execRouting` runs runoff steps until the runoff
+clock reaches or passes the routing step's end. Routing then interpolates the runoff. So:
+
+- **Drainage system volumes** are on the routing clock. `update_until` cuts SWMM's last routing step so the step
+  ends on the target time, and they split exactly there.
+- **Subcatchment and land surface volumes** (precipitation, infiltration, evaporation, runoff) are on the runoff
+  clock. At a day's end they include runoff computed up to the runoff clock, which can lead midnight by up to one
+  runoff step (WET_STEP while wet, DRY_STEP while dry). Nothing is lost; the lead moves into the next day.
+- **When the two clocks agree.** If WET_STEP and DRY_STEP divide a day, and rain and evaporation change on times
+  those steps land on, runoff steps land on midnight and the two clocks agree there
+  (`test_runoff_clock_leads_by_at_most_one_runoff_step`). SWMM also cuts a runoff step at the next rain or
+  evaporation change (`runoff_getTimeStep`), which can move it off that grid.
+- **Reading the runoff clock.** swmm-toolkit has no call for it. The library exports `NewRunoffTime`, so a check by
+  ctypes is possible.
+
+## Stepping
+
+- **Landing on a time.** `swmm_stride(n)` sets the routing duration to now + n seconds, which cuts the last routing
+  step to land there. `update_until` uses it, so a ledger day ends on a step's end whatever the routing step.
+- **Same run or not.** With a fixed routing step that divides the interval, the run is the same as one stepped
+  without strides: `test_step_by_step_equals_by_day_when_the_step_divides_the_day` checks it bit for bit. With a
+  variable step, or a step that doesn't divide the day, the cut steps make it a slightly different run of the same
+  model. SWMM's continuity holds either way.
+- **Whole seconds.** `swmm_stride` takes them, so `update_until` does too.
+
+## A bug in SWMM 5.2.4: seepage from FUNCTIONAL and shaped storage units in SI models
+
+The bug is in `exfil_initState` (`exfil.c`, lines 135 and 147 in both the EPA and OWA sources):
+
+- **The cause.** It sets a storage unit's bottom area for seepage to `Storage[k].a0` for FUNCTIONAL, CYLINDRICAL,
+  CONICAL and PYRAMIDAL shapes. `a0` is still in user units there (ft2 or m2); `storage_getSurfArea` converts it only
+  when it uses it. The TABULAR branch converts its bottom area (`/= UCF(LENGTH) * UCF(LENGTH)`).
+- **What it does.** In an SI model, a FUNCTIONAL unit seeps through a bottom 10.76 times too small, and through banks
+  correspondingly larger. In the test campus, it changed the pond's seepage by 6% between the CMS and CFS versions of
+  the same model.
+- **Workarounds.** U.S. units, or a TABULAR storage curve, avoid it.
+- **Status.** Not yet reported upstream.
+
+## Practicalities
+
+- **One model per process.** swmm-toolkit keeps the model in global memory, so the wrapper refuses a second model
+  while one is open. pyswmm has the same limit. Several SWMM sites run in several processes.
+- **Rain set through the API.** It switches the gage to API rain (`RAIN_API`) for the rest of the run; the gage's
+  own series is no longer read. A value set holds until set again.
+- **macOS after a reinstall.** If Python is killed on import after swmm-toolkit is reinstalled, ad-hoc sign its
+  bundled libraries:
+
+  ```bash
+  for f in .venv/lib/python3.*/site-packages/swmm/toolkit/*.{so,dylib}; do codesign --force -s - "$f"; done
+  ```
+
+- **Quality continuity.** SWMM's own quality routing continuity can be off by a few percent; the test campus's TSS
+  was −2.4% in SWMM's report. The wrapper passes on the loads SWMM booked at the outfalls. It doesn't correct
+  SWMM's balance.

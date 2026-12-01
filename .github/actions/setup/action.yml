@@ -1,0 +1,25 @@
+name: setup
+description: Python, the epaswmm-bmi package, swmm-toolkit and pytest through uv, from uv.lock
+inputs:
+  python:
+    description: Python version (empty for uv's choice under requires-python)
+    default: ""
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@v5
+    - name: Python, the package and pytest from uv.lock
+      shell: bash
+      run: |
+        if [ -n "${{ inputs.python }}" ]; then uv sync --locked --python "${{ inputs.python }}"; else uv sync --locked; fi
+    # macOS can refuse to load swmm-toolkit's libraries in a new environment (README, Install)
+    - name: swmm-toolkit loads (macOS signs its libraries ad hoc if refused)
+      shell: bash
+      run: |
+        if ! uv run --no-sync python -c "import swmm.toolkit.solver as s; print('SWMM', s.swmm_version_info())"; then
+          [ "$RUNNER_OS" = macOS ] || exit 1
+          for f in .venv/lib/python3.*/site-packages/swmm/toolkit/*.so .venv/lib/python3.*/site-packages/swmm/toolkit/*.dylib; do
+            codesign --force -s - "$f"
+          done
+          uv run --no-sync python -c "import swmm.toolkit.solver as s; print('SWMM', s.swmm_version_info())"
+        fi

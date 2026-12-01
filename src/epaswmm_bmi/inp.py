@@ -1,0 +1,75 @@
+"""The few things the wrapper needs from a SWMM input file that the toolkit doesn't give.
+
+swmm-toolkit has no call for a pollutant's concentration units or for the map
+coordinates of nodes, subcatchments and gages. Both are read here from the .inp
+text. Nothing else is taken from the file; the model itself is SWMM's own reading.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+
+def read_sections(path: str | Path) -> dict[str, list[list[str]]]:
+    """Each [SECTION] of an .inp file as lists of tokens, comments dropped."""
+    sections: dict[str, list[list[str]]] = {}
+    current = None
+    for raw in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+        line = raw.split(";", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and "]" in line:
+            current = line[1 : line.index("]")].strip().upper()
+            sections.setdefault(current, [])
+            continue
+        if current is not None:
+            sections[current].append(_tokens(line))
+    return sections
+
+
+def _tokens(line: str) -> list[str]:
+    """Split on whitespace, keeping double-quoted names whole."""
+    out, word, quoted = [], [], False
+    for ch in line:
+        if ch == '"':
+            quoted = not quoted
+        elif ch.isspace() and not quoted:
+            if word:
+                out.append("".join(word))
+                word = []
+        else:
+            word.append(ch)
+    if word:
+        out.append("".join(word))
+    return out
+
+
+def pollutant_units(sections: dict[str, list[list[str]]]) -> dict[str, str]:
+    """Pollutant name -> concentration units (MG/L, UG/L or #/L)."""
+    out = {}
+    for tok in sections.get("POLLUTANTS", []):
+        if len(tok) >= 2:
+            out[tok[0]] = tok[1].upper()
+    return out
+
+
+def coordinates(sections: dict[str, list[list[str]]]) -> dict[str, dict[str, tuple[float, float]]]:
+    """Map coordinates in the model's own map units.
+
+    Nodes from [COORDINATES], gages from [SYMBOLS], subcatchments as the mean of
+    their [POLYGONS] vertices. A missing object has no entry.
+    """
+    out: dict[str, dict[str, tuple[float, float]]] = {"node": {}, "gage": {}, "subcatchment": {}}
+    for tok in sections.get("COORDINATES", []):
+        if len(tok) >= 3:
+            out["node"][tok[0]] = (float(tok[1]), float(tok[2]))
+    for tok in sections.get("SYMBOLS", []):
+        if len(tok) >= 3:
+            out["gage"][tok[0]] = (float(tok[1]), float(tok[2]))
+    verts: dict[str, list[tuple[float, float]]] = {}
+    for tok in sections.get("POLYGONS", []):
+        if len(tok) >= 3:
+            verts.setdefault(tok[0], []).append((float(tok[1]), float(tok[2])))
+    for name, v in verts.items():
+        out["subcatchment"][name] = (sum(p[0] for p in v) / len(v), sum(p[1] for p in v) / len(v))
+    return out
