@@ -26,6 +26,7 @@ Issues = "https://github.com/northlinehydrology/epaswmm-bmi/issues"
 
 [dependency-groups]
 dev = ["pytest>=7", "bmi-tester>=0.5.10"]
+examples = ["matplotlib>=3.9"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/epaswmm_bmi"]
