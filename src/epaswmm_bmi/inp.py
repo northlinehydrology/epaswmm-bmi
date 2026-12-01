@@ -14,7 +14,7 @@ def read_sections(path: str | Path) -> dict[str, list[list[str]]]:
     """Each [SECTION] of an .inp file as lists of tokens, comments dropped."""
     sections: dict[str, list[list[str]]] = {}
     current = None
-    for raw in Path(path).read_text(errors="replace").splitlines():
+    for raw in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
         line = raw.split(";", 1)[0].strip()
         if not line:
             continue

@@ -76,7 +76,8 @@ def test_errors(run, tmp_path):
 def test_toml_config_and_report(tmp_path):
     inp = write_campus(tmp_path / "model", "MGD")
     cfg = tmp_path / "run.toml"
-    cfg.write_text(f'inp = "{inp}"\nrun_dir = "out/a"\n')
+    # a literal TOML string, so a Windows path's backslashes stay as they are
+    cfg.write_text(f"inp = '{inp}'\nrun_dir = 'out/a'\n")
     m = SwmmBmi()
     m.initialize(str(cfg))
     try:
