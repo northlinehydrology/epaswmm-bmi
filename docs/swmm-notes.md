@@ -62,6 +62,43 @@ There is none for a pollutant's units or for map coordinates either; the wrapper
   again, so the run's total is exact (`test_inflow_holds_until_set_again`). A ledger books what SWMM took, read back
   from `drainage_system_water__external_inflow_volume_since_mark`. The half-step difference is water in transit.
 
+## Per-object totals against the system's
+
+The objects' volumes add up to the system's terms, with these exceptions. Each is SWMM's own bookkeeping, held by
+`tests/test_models.py`:
+
+- **Runoff and LIDs.** A subcatchment's runoff total (`subcatch_get_stats().runoff`) includes its LIDs'
+  underdrain flow, wherever the drain goes. The system's runoff total books that water apart, as "LID Drainage". So
+  the subcatchments' runoff sums to the system's runoff plus its LID drainage.
+- **Flooding.** A node's flooded volume (`NodeStats.volFlooded`) is summed as overflow times step, at each step's
+  end. The system's flooding loss is a trapezoid. Over a run they agree to a few parts per million. With street
+  inlets, flooded water re-enters the system, so the nodes count flooding the system never loses.
+- **Storage losses.** A storage unit's evaporation and seepage (`StorageStats`) are also summed at each step's end,
+  the system's as a trapezoid. They agree to about 1e-4 over a run.
+- **Outflow.** The outfalls' volumes sum to no more than the system's outflow. SWMM also counts water leaving at a
+  node with nowhere to send it.
+
+For a ledger: book a node's or a unit's share from these, and the system's total from the continuity terms.
+
+## Models SWMM doesn't keep statistics for
+
+- **No links.** SWMM allocates node, outfall and storage statistics only when a model has links (`stats.c`,
+  `stats_open`), and updates them only then (`routing.c`). Without links, swmm-toolkit 0.17.0's `node_get_stats`,
+  `storage_get_stats` and `outfall_get_stats` read unallocated memory and crash the process (a segmentation fault;
+  EPA's Example 2 has no links). The wrapper doesn't call them in such a model, and leaves out the variables built on
+  them, with a warning: node lateral inflow and flooding volumes, storage losses, and outfall loads. Outfall volumes
+  still come from SWMM's mass balance, which is kept.
+- **No subcatchments.** The runoff totals are depths over the total subcatchment area, 0/0 with none. The wrapper
+  gives zeros. SWMM's report has no runoff table then.
+- **Empty grids.** A grid with no objects (no subcatchments, storage units or gages) gets no variables, since BMI
+  has no zero-length variable. bmi-tester checks it.
+
+## SWMM's continuity error
+
+SWMM computes its error as 100 × (1 − outflow / inflow), except that an imbalance under 1 ft3 is reported as
+`TINY` (1e-6 %) (`massbal_getRunoffError`, `massbal_getFlowError`). The wrapper's `continuity()` passes SWMM's
+figure on as it is; its residual is the actual imbalance.
+
 ## Two clocks
 
 SWMM computes runoff ahead of routing. Before each routing step, `execRouting` runs runoff steps until the runoff
