@@ -1,6 +1,7 @@
 # epaswmm-bmi
 
 [![PyPI](https://img.shields.io/pypi/v/epaswmm-bmi)](https://pypi.org/project/epaswmm-bmi/)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705699.svg)](https://doi.org/10.5281/zenodo.24705699)
 [![test](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml)
 
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for EPA SWMM 5, the Storm Water Management
@@ -23,7 +24,7 @@ With these, a driver that steps several models one day at a time, such as
 [Basin Ledger](https://github.com/northlinehydrology/basinledger), can book SWMM's daily water and loads in a ledger
 that must conserve.
 
-**Status:** 0.1.0, released 2026-11-30 on [PyPI](https://pypi.org/project/epaswmm-bmi/). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
+**Status:** 0.1.0, released 2026-11-30 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
 - the suite: 118 tests, run on a three-day test campus written in all six flow units, the same campus in winter
@@ -414,4 +415,5 @@ versions and how a new one is added are in [COMPATIBILITY.md](COMPATIBILITY.md).
 ## Citing, license
 
 BSD 3-Clause (see LICENSE), copyright Andrew Sommerlot. SWMM itself is public domain software from EPA; swmm-toolkit
-and pyswmm carry their own licenses. Citation details are in [CITATION.cff](CITATION.cff).
+and pyswmm carry their own licenses. To cite it, use the DOI for all versions,
+[10.5281/zenodo.24705699](https://doi.org/10.5281/zenodo.24705699); details are in [CITATION.cff](CITATION.cff).
