@@ -1,5 +1,7 @@
 # epaswmm-bmi
 
+[![test](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml)
+
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for EPA SWMM 5, the Storm Water Management
 Model. It runs on [swmm-toolkit](https://github.com/pyswmm/swmm-python)'s solver, the one
 [pyswmm](https://github.com/pyswmm/pyswmm) uses.
@@ -20,9 +22,14 @@ With these, a driver that steps several models one day at a time, such as
 [Basin Ledger](https://github.com/northlinehydrology/basinledger), can book SWMM's daily water and loads in a ledger
 that must conserve.
 
-**Status:** 0.1.0, not yet released. It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0. Tested on a
-three-day campus model written in all six flow units: 48 tests, about three seconds. See
-[docs/swmm-notes.md](docs/swmm-notes.md) for the SWMM behaviour it accounts for.
+**Status:** 0.1.0, not yet released to PyPI. It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
+([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
+
+- the suite: 48 tests on a three-day campus model written in all six flow units;
+- CSDMS's BMI conformance tests;
+- the wheel installed on its own.
+
+[docs/swmm-notes.md](docs/swmm-notes.md) covers the SWMM behaviour it accounts for.
 
 ## Why
 
@@ -67,19 +74,33 @@ flowchart LR
 
 ## Install
 
-From a source checkout, with [uv](https://docs.astral.sh/uv/):
+```bash
+pip install epaswmm-bmi            # once released; or: uv add epaswmm-bmi
+```
+
+It needs Python 3.11 or later. swmm-toolkit brings SWMM as a wheel for Linux, macOS and Windows, so no compiler is
+needed. Until the first release, install from GitHub:
+
+```bash
+pip install "epaswmm-bmi @ git+https://github.com/northlinehydrology/epaswmm-bmi"
+```
+
+On macOS, if Python is killed on import after swmm-toolkit is installed, ad-hoc sign its libraries:
+
+```bash
+for f in .venv/lib/python3.*/site-packages/swmm/toolkit/*.{so,dylib}; do codesign --force -s - "$f"; done
+```
+
+### From a source checkout
+
+For development and the tests, with [uv](https://docs.astral.sh/uv/):
 
 ```bash
 git clone https://github.com/northlinehydrology/epaswmm-bmi && cd epaswmm-bmi
 uv sync
-uv run pytest
-```
-
-It needs Python 3.11 or later. swmm-toolkit comes as a wheel with SWMM inside, so no compiler is needed. On macOS,
-if Python is killed on import after swmm-toolkit is installed, ad-hoc sign its libraries:
-
-```bash
-for f in .venv/lib/python3.*/site-packages/swmm/toolkit/*.{so,dylib}; do codesign --force -s - "$f"; done
+uv run pytest                                  # the suite, a few seconds
+uv run python tools/bmi_conformance.py         # CSDMS's BMI conformance tests
+uv run python tools/check_wheel.py             # the wheel, installed alone, against the suite
 ```
 
 ## Using it
@@ -271,6 +292,16 @@ It also proposes a demo on a campus in the Plaster Creek example. Nothing has be
 uv run pytest
 ```
 
+CI (`.github/workflows/test.yml`) runs on Ubuntu, macOS 15 and Windows:
+
+- on every push: the suite, CSDMS's BMI conformance tests in U.S. and SI units, the example, and the wheel
+  installed alone into a new environment and run against the suite;
+- nightly: the newest release of every dependency on Python 3.11 and 3.14, and the newest swmm-toolkit past the
+  pin, as an early warning.
+
+The conformance run (`tools/bmi_conformance.py`) is bmi-tester's stages 1 to 3 (938 checks), less three that
+don't know BMI 2.0's `points` grid type.
+
 The test model (`tests/models.py`) is a small campus written in any flow unit, from the same SI parameters:
 
 - three subcatchments with Horton infiltration;
@@ -312,6 +343,11 @@ Thanks also to:
 
 epaswmm-bmi was designed and directed by Andrew Sommerlot and built with an AI coding assistant (Claude, by
 Anthropic), which wrote most of the code, tests and documentation under his direction and review.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Supported swmm-toolkit
+versions and how a new one is added are in [COMPATIBILITY.md](COMPATIBILITY.md).
 
 ## Citing, license
 

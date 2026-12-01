@@ -11,5 +11,7 @@ First version.
 - Outfall concentrations, mass flow rates and loads, per pollutant.
 - Node inflow and gage rain as inputs.
 - `update_until` lands exactly on a time.
+- Tested on Linux, macOS and Windows in CI, with CSDMS's BMI conformance tests, and with the wheel installed on
+  its own; a nightly run on the newest dependencies and the newest swmm-toolkit.
 - Notes on SWMM behaviour the wrapper accounts for, findings on groundwater hooks, and a design note for nesting
   SWMM in Basin Ledger.
