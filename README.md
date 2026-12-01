@@ -4,8 +4,8 @@ A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for EPA S
 Model. It runs on [swmm-toolkit](https://github.com/pyswmm/swmm-python)'s solver, the one
 [pyswmm](https://github.com/pyswmm/pyswmm) uses.
 
-**epaswmm-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency.** SWMM is EPA's model;
-"EPA SWMM" in the name says which model this wraps.
+**epaswmm-bmi is not affiliated with or endorsed by the U.S. Environmental Protection Agency.** It is named for EPA
+SWMM so that people looking for that model can find and install it, and it will be renamed if EPA asks.
 
 The wrapper does four things for a model that has to be coupled to others:
 
