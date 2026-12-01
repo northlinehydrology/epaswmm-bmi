@@ -1,0 +1,656 @@
+"""EPA SWMM 5 as a BMI 2.0 model, in SI units, through swmm-toolkit's solver API.
+
+One SWMM model per Python process: swmm-toolkit's solver keeps the model in
+global memory, so a second model can't be open at the same time (pyswmm has the
+same limit). Couple several SWMM sites by running each in its own process.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+import numpy as np
+from bmipy import Bmi
+from swmm.toolkit import shared_enum as E
+from swmm.toolkit import solver as S
+
+from . import inp as _inp
+from .units import CONC_SI_UNITS, FLOW_UNITS, LOAD_SI_UNITS, Units
+
+GRID_SUBCATCH, GRID_NODE, GRID_OUTFALL, GRID_STORAGE, GRID_GAGE, GRID_LINK, GRID_SYSTEM = range(7)
+_GRID_OBJECTS = {
+    GRID_SUBCATCH: "subcatchment",
+    GRID_NODE: "node",
+    GRID_OUTFALL: "outfall",
+    GRID_STORAGE: "storage",
+    GRID_GAGE: "rain_gage",
+    GRID_LINK: "link",
+    GRID_SYSTEM: "system",
+}
+
+# Cumulative quantities come as three variables each: since the run's start,
+# since the last mark(), and over the last update() or update_until().
+SINCE_START, SINCE_MARK, LAST_UPDATE = "", "_since_mark", "_last_update"
+SUFFIXES = (SINCE_START, SINCE_MARK, LAST_UPDATE)
+
+INPUT_INFLOW = "node_water__external_inflow_volume_flow_rate"
+INPUT_RAIN = "rain_gage_water__precipitation_leq-volume_flux"
+
+_active: "SwmmBmi | None" = None
+
+
+@dataclass
+class _Var:
+    grid: int
+    units: str
+    read: Callable[[], np.ndarray] | None = None   # rates and states
+    cumulative: str | None = None                  # key into the snapshot
+    suffix: str = ""
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+class SwmmBmi(Bmi):
+    """EPA SWMM 5 under BMI 2.0.
+
+    ``initialize`` takes an .inp file, or a TOML file::
+
+        inp = "campus.inp"
+        run_dir = "runs/a"        # optional: where the .rpt and .out files go
+        report = true             # optional: write SWMM's report at finalize
+
+    Time is in seconds since the model's START_DATE and START_TIME. ``update``
+    takes one SWMM routing step; ``update_until(t)`` lands exactly on ``t``
+    (whole seconds), shortening SWMM's last routing step to get there.
+    Every value is in SI: m, m2, m3, m3 s-1, m s-1, kg, kg m-3, kg s-1.
+    """
+
+    _name = "EPA SWMM 5 (epaswmm-bmi)"
+
+    def __init__(self):
+        self._open = False
+        self._vars: dict[str, _Var] = {}
+
+    # ------------------------------------------------------------------ setup
+    def initialize(self, config_file: str | None = None) -> None:
+        global _active
+        if config_file is None:
+            raise ValueError("initialize needs an .inp file or a TOML config")
+        if _active is not None and _active._open:
+            raise RuntimeError(
+                "a SWMM model is already open in this process; swmm-toolkit holds one model at a time. "
+                "finalize() it first, or run the second model in its own process"
+            )
+        cfg_path = Path(config_file)
+        if cfg_path.suffix.lower() == ".toml":
+            cfg = tomllib.loads(cfg_path.read_text())
+            inp = (cfg_path.parent / cfg["inp"]).resolve()
+            run_dir = (cfg_path.parent / cfg.get("run_dir", inp.parent)).resolve()
+            self._write_report = bool(cfg.get("report", True))
+        else:
+            inp = cfg_path.resolve()
+            run_dir = inp.parent
+            self._write_report = True
+        run_dir.mkdir(parents=True, exist_ok=True)
+        self.inp_path = inp
+        self.rpt_path = run_dir / (inp.stem + ".rpt")
+        self.out_path = run_dir / (inp.stem + ".out")
+
+        S.swmm_open(str(inp), str(self.rpt_path), str(self.out_path))
+        try:
+            S.swmm_start(True)
+        except Exception:
+            S.swmm_close()
+            raise
+        self._open = True
+        _active = self
+
+        self.units = Units(FLOW_UNITS[int(S.simulation_get_unit(E.UnitProperty.FLOW_UNIT))])
+        self._sections = _inp.read_sections(inp)
+        self._read_objects()
+        start = dt.datetime(*S.simulation_get_datetime(E.TimeProperty.START_DATE))
+        end = dt.datetime(*S.simulation_get_datetime(E.TimeProperty.END_DATE))
+        self.start_datetime = start
+        self._end = (end - start).total_seconds()
+        self._t = 0.0
+        self._route_step = float(S.simulation_get_parameter(E.SimSetting.ROUTE_STEP))
+        self._inflow = np.zeros(self._n[GRID_NODE])
+        self._inflow_set = np.zeros(self._n[GRID_NODE], dtype=bool)
+        self._rain = np.zeros(self._n[GRID_GAGE])
+        self._rain_set = np.zeros(self._n[GRID_GAGE], dtype=bool)
+        self._define_vars()
+        self._cache = None
+        self._start_snap = self._snapshot()
+        self._mark_snap = self._start_snap
+        self._before = self._start_snap
+
+    def _read_objects(self) -> None:
+        def ids(t):
+            return [S.project_get_id(t, i) for i in range(S.project_get_count(t))]
+
+        self._ids = {
+            GRID_SUBCATCH: ids(E.ObjectType.SUBCATCH),
+            GRID_NODE: ids(E.ObjectType.NODE),
+            GRID_GAGE: ids(E.ObjectType.GAGE),
+            GRID_LINK: ids(E.ObjectType.LINK),
+            GRID_SYSTEM: ["system"],
+        }
+        types = [S.node_get_type(i) for i in range(len(self._ids[GRID_NODE]))]
+        self._outfalls = [i for i, t in enumerate(types) if t == E.NodeType.OUTFALL]
+        self._storages = [i for i, t in enumerate(types) if t == E.NodeType.STORAGE]
+        self._ids[GRID_OUTFALL] = [self._ids[GRID_NODE][i] for i in self._outfalls]
+        self._ids[GRID_STORAGE] = [self._ids[GRID_NODE][i] for i in self._storages]
+        self._n = {g: len(v) for g, v in self._ids.items()}
+
+        self.pollutants = ids(E.ObjectType.POLLUT)
+        units = _inp.pollutant_units(self._sections)
+        self._conc_units = []
+        for p in self.pollutants:
+            u = units.get(p)
+            if u not in CONC_SI_UNITS:
+                raise ValueError(f"pollutant {p!r}: concentration units {u!r} not read from {self.inp_path}")
+            self._conc_units.append(u)
+        slugs = [_slug(p) for p in self.pollutants]
+        if len(set(slugs)) != len(slugs):
+            raise ValueError(f"pollutant names {self.pollutants} collide once made into variable names")
+        self._pslug = slugs
+
+        u = self.units
+        self._sub_area = np.array(
+            [u.area(S.subcatch_get_parameter(i, E.SubcatchProperty.AREA)) for i in range(self._n[GRID_SUBCATCH])]
+        )
+        self._total_area_ft2 = sum(
+            u.area_internal(S.subcatch_get_parameter(i, E.SubcatchProperty.AREA))
+            for i in range(self._n[GRID_SUBCATCH])
+        )
+        coords = _inp.coordinates(self._sections)
+        self._xy = {}
+        for g, kind in ((GRID_SUBCATCH, "subcatchment"), (GRID_NODE, "node"), (GRID_GAGE, "gage")):
+            self._xy[g] = np.array([coords[kind].get(n, (math.nan, math.nan)) for n in self._ids[g]]).reshape(-1, 2)
+        self._xy[GRID_OUTFALL] = self._xy[GRID_NODE][self._outfalls].reshape(-1, 2)
+        self._xy[GRID_STORAGE] = self._xy[GRID_NODE][self._storages].reshape(-1, 2)
+        self._xy[GRID_LINK] = np.full((self._n[GRID_LINK], 2), math.nan)
+        self._xy[GRID_SYSTEM] = np.full((1, 2), math.nan)
+
+    # ---------------------------------------------------------- the variables
+    def _define_vars(self) -> None:
+        u = self.units
+        v = self._vars
+        nsub, nnode, ngage, nlink = (self._n[g] for g in (GRID_SUBCATCH, GRID_NODE, GRID_GAGE, GRID_LINK))
+
+        def sub(result, conv):
+            return lambda: np.array([conv(S.subcatch_get_result(i, result)) for i in range(nsub)])
+
+        def node(result, conv, idx=None):
+            def f():
+                ii = range(nnode) if idx is None else idx
+                return np.array([conv(S.node_get_result(i, result)) for i in ii])
+            return f
+
+        def link(result, conv):
+            return lambda: np.array([conv(S.link_get_result(i, result)) for i in range(nlink)])
+
+        R = E.SubcatchResult
+        v["subcatchment__area"] = _Var(GRID_SUBCATCH, "m2", lambda: self._sub_area.copy())
+        v["subcatchment_water__precipitation_leq-volume_flux"] = _Var(GRID_SUBCATCH, "m s-1", sub(R.RAIN, u.rain_rate))
+        v["subcatchment_water__evaporation_volume_flux"] = _Var(GRID_SUBCATCH, "m s-1", sub(R.EVAPORATION, u.evap_rate))
+        v["subcatchment_water__infiltration_volume_flux"] = _Var(GRID_SUBCATCH, "m s-1", sub(R.INFILTRATION, u.rain_rate))
+        v["subcatchment_water__runon_volume_flow_rate"] = _Var(GRID_SUBCATCH, "m3 s-1", sub(R.RUNON, u.flow))
+        v["subcatchment_water__runoff_volume_flow_rate"] = _Var(GRID_SUBCATCH, "m3 s-1", sub(R.RUNOFF, u.flow))
+
+        N = E.NodeResult
+        v["node_water__depth"] = _Var(GRID_NODE, "m", node(N.DEPTH, u.length))
+        v["node_water__hydraulic_head"] = _Var(GRID_NODE, "m", node(N.HEAD, u.length))
+        v["node_water__volume"] = _Var(GRID_NODE, "m3", node(N.VOLUME, u.volume))
+        v["node_water__total_inflow_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.TOTAL_INFLOW, u.flow))
+        v["node_water__lateral_inflow_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.LATERAL_INFLOW, u.flow))
+        v["node_water__outflow_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.TOTAL_OUTFLOW, u.flow))
+        v["node_water__flooding_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.FLOOD, u.flow))
+        v[INPUT_INFLOW] = _Var(GRID_NODE, "m3 s-1", lambda: self._inflow.copy())
+
+        v["outfall_water__outflow_volume_flow_rate"] = _Var(
+            GRID_OUTFALL, "m3 s-1", node(N.TOTAL_INFLOW, u.flow, self._outfalls)
+        )
+        for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
+            v[f"outfall_water_{slug}__mass_concentration"] = _Var(
+                GRID_OUTFALL, CONC_SI_UNITS[cu], self._outfall_conc(p)
+            )
+            v[f"outfall_water_{slug}__mass_flow_rate"] = _Var(
+                GRID_OUTFALL, CONC_SI_UNITS[cu].replace(" m-3", " s-1"), self._outfall_load_rate(p)
+            )
+
+        v["storage_water__volume"] = _Var(GRID_STORAGE, "m3", node(N.VOLUME, u.volume, self._storages))
+        v["storage_water__depth"] = _Var(GRID_STORAGE, "m", node(N.DEPTH, u.length, self._storages))
+
+        def rain():
+            # a set value is held until set again; elsewhere, the gage's rain at the last runoff step
+            own = np.array([u.rain_rate(S.raingage_get_precipitation(i, E.RainResult.TOTAL)) for i in range(ngage)])
+            return np.where(self._rain_set, self._rain, own)
+
+        v[INPUT_RAIN] = _Var(GRID_GAGE, "m s-1", rain)
+
+        L = E.LinkResult
+        v["link_water__volume_flow_rate"] = _Var(GRID_LINK, "m3 s-1", link(L.FLOW, u.flow))
+        v["link_water__depth"] = _Var(GRID_LINK, "m", link(L.DEPTH, u.length))
+        v["link_water__volume"] = _Var(GRID_LINK, "m3", link(L.VOLUME, u.volume))
+
+        v["drainage_system_water__stored_volume"] = _Var(GRID_SYSTEM, "m3", lambda: np.array([self._routing_storage()]))
+        v["land_surface_water__stored_volume"] = _Var(GRID_SYSTEM, "m3", lambda: np.array([self._surface_storage()[0]]))
+        v["land_surface_snow__stored_water_volume"] = _Var(
+            GRID_SYSTEM, "m3", lambda: np.array([self._surface_storage()[1]])
+        )
+
+        # cumulative quantities: (snapshot key, grid, base name, units)
+        cum = [
+            ("sub.precip", GRID_SUBCATCH, "subcatchment_water__precipitation_volume", "m3"),
+            ("sub.runon", GRID_SUBCATCH, "subcatchment_water__runon_volume", "m3"),
+            ("sub.evap", GRID_SUBCATCH, "subcatchment_water__evaporation_volume", "m3"),
+            ("sub.infil", GRID_SUBCATCH, "subcatchment_water__infiltration_volume", "m3"),
+            ("sub.runoff", GRID_SUBCATCH, "subcatchment_water__runoff_volume", "m3"),
+            ("node.total", GRID_NODE, "node_water__total_inflow_volume", "m3"),
+            ("node.lateral", GRID_NODE, "node_water__lateral_inflow_volume", "m3"),
+            ("node.flood", GRID_NODE, "node_water__flooding_volume", "m3"),
+            ("out.volume", GRID_OUTFALL, "outfall_water__outflow_volume", "m3"),
+            ("stor.evap", GRID_STORAGE, "storage_water__evaporation_volume", "m3"),
+            ("stor.exfil", GRID_STORAGE, "storage_water__exfiltration_volume", "m3"),
+        ]
+        for key, name in _ROUTING_TERMS:
+            cum.append((f"sys.{key}", GRID_SYSTEM, f"drainage_system_water__{name}_volume", "m3"))
+        for key, name in _RUNOFF_TERMS:
+            cum.append((f"surf.{key}", GRID_SYSTEM, f"land_surface_water__{name}_volume", "m3"))
+        for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
+            cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__outflow_mass", LOAD_SI_UNITS[cu]))
+        for key, grid, base, units in cum:
+            for sfx in SUFFIXES:
+                v[base + sfx] = _Var(grid, units, cumulative=key, suffix=sfx)
+
+    def _outfall_conc(self, p):
+        cu = self._conc_units[p]
+
+        def f():
+            return np.array(
+                [self.units.concentration(S.node_get_pollutant(i, E.NodePollutant.QUALITY)[p], cu) for i in self._outfalls]
+            )
+        return f
+
+    def _outfall_load_rate(self, p):
+        cu = self._conc_units[p]
+
+        def f():
+            q = np.array([self.units.flow(S.node_get_result(i, E.NodeResult.TOTAL_INFLOW)) for i in self._outfalls])
+            c = np.array(
+                [self.units.concentration(S.node_get_pollutant(i, E.NodePollutant.QUALITY)[p], cu) for i in self._outfalls]
+            )
+            return q * c
+        return f
+
+    # ------------------------------------------------- cumulative bookkeeping
+    def _routing_storage(self) -> float:
+        # the toolkit hands over the routing totals' storage unconverted (ft3)
+        return self.units.internal_volume(S.system_get_routing_totals().finalStorage)
+
+    def _surface_storage(self) -> tuple[float, float]:
+        t = S.system_get_runoff_totals()
+        a = self._total_area_ft2
+        return self.units.depth_over_area(t.finalStorage, a), self.units.depth_over_area(t.finalSnowCover, a)
+
+    def _snapshot(self) -> dict[str, np.ndarray]:
+        """Every cumulative quantity now, in SI."""
+        u = self.units
+        snap: dict[str, np.ndarray] = {}
+        nsub = self._n[GRID_SUBCATCH]
+        st = [S.subcatch_get_stats(i) for i in range(nsub)]
+        snap["sub.precip"] = np.array([u.depth(s.precip) for s in st]) * self._sub_area
+        snap["sub.runon"] = np.array([u.volume(s.runon) for s in st])
+        snap["sub.evap"] = np.array([u.volume(s.evap) for s in st])
+        snap["sub.infil"] = np.array([u.volume(s.infil) for s in st])
+        snap["sub.runoff"] = np.array([u.volume(s.runoff) for s in st])
+        nn = self._n[GRID_NODE]
+        ns = [S.node_get_stats(i) for i in range(nn)]
+        total = np.array([u.volume(S.node_get_total_inflow(i)) for i in range(nn)])
+        snap["node.total"] = total
+        snap["node.lateral"] = np.array([u.volume(s.totLatFlow) for s in ns])
+        snap["node.flood"] = np.array([u.volume(s.volFlooded) for s in ns])
+        snap["out.volume"] = total[self._outfalls]
+        ss = [S.storage_get_stats(i) for i in self._storages]
+        snap["stor.evap"] = np.array([u.volume(s.evapLosses) for s in ss])
+        snap["stor.exfil"] = np.array([u.volume(s.exfilLosses) for s in ss])
+        rt = S.system_get_routing_totals()
+        for key, _ in _ROUTING_TERMS:
+            snap[f"sys.{key}"] = np.array([u.volume(getattr(rt, key))])
+        snap["sys.storage"] = np.array([u.internal_volume(rt.finalStorage)])
+        snap["sys.initStorage"] = np.array([u.internal_volume(rt.initStorage)])
+        snap["sys.pctError"] = np.array([rt.pctError])
+        ro = S.system_get_runoff_totals()
+        a = self._total_area_ft2
+        for key, _ in _RUNOFF_TERMS:
+            snap[f"surf.{key}"] = np.array([u.depth_over_area(getattr(ro, key), a)])
+        for key in ("initStorage", "finalStorage", "initSnowCover", "finalSnowCover"):
+            snap[f"surf.{key}"] = np.array([u.depth_over_area(getattr(ro, key), a)])
+        snap["surf.pctError"] = np.array([ro.pctError])
+        if self.pollutants:
+            os_ = [S.outfall_get_stats(i) for i in self._outfalls]
+            for p, cu in enumerate(self._conc_units):
+                if cu == "#/L":
+                    loads = [u.load_internal(10.0 ** o.get_totalLoad(p), cu) for o in os_]
+                else:
+                    loads = [u.load(o.get_totalLoad(p), cu) for o in os_]
+                snap[f"out.load.{p}"] = np.array(loads)
+        return snap
+
+    def _now(self) -> dict[str, np.ndarray]:
+        if self._cache is None:
+            self._cache = self._snapshot()
+        return self._cache
+
+    def mark(self) -> None:
+        """Start the ``*_since_mark`` volumes and masses from now (a ledger day's start)."""
+        self._check_open()
+        self._mark_snap = self._now()
+
+    def continuity(self) -> dict[str, dict[str, float]]:
+        """SWMM's runoff and flow routing continuity since the run's start, in m3.
+
+        The terms are SWMM's own totals (``system_get_runoff_totals`` and
+        ``system_get_routing_totals``), converted exactly. ``residual`` is what
+        is left when the inflows, outflows and storage change are summed;
+        ``swmm_error_pct`` is SWMM's continuity error as it computes it.
+        """
+        self._check_open()
+        n = self._now()
+        s0 = self._start_snap
+
+        def g(k):
+            return float(n[k][0] - s0[k][0])
+
+        surf = {name: g(f"surf.{key}") for key, name in _RUNOFF_TERMS}
+        surf["initial_stored"] = float(n["surf.initStorage"][0])
+        surf["final_stored"] = float(n["surf.finalStorage"][0])
+        surf["initial_snow"] = float(n["surf.initSnowCover"][0])
+        surf["final_snow"] = float(n["surf.finalSnowCover"][0])
+        surf["residual"] = (
+            surf["precipitation"] + surf["runon"] + surf["initial_stored"] + surf["initial_snow"]
+            - surf["evaporation"] - surf["infiltration"] - surf["runoff"] - surf["lid_drain"]
+            - surf["snow_removal"] - surf["final_stored"] - surf["final_snow"]
+        )
+        surf["swmm_error_pct"] = float(n["surf.pctError"][0])
+        rout = {name: g(f"sys.{key}") for key, name in _ROUTING_TERMS}
+        rout["initial_stored"] = float(n["sys.initStorage"][0])
+        rout["final_stored"] = float(n["sys.storage"][0])
+        rout["residual"] = (
+            rout["dry_weather_inflow"] + rout["wet_weather_inflow"] + rout["groundwater_inflow"]
+            + rout["rdii_inflow"] + rout["external_inflow"] + rout["initial_stored"]
+            - rout["outflow"] - rout["flooding"] - rout["evaporation"] - rout["exfiltration"]
+            - rout["final_stored"]
+        )
+        rout["swmm_error_pct"] = float(n["sys.pctError"][0])
+        return {"land_surface": surf, "drainage_system": rout}
+
+    # ------------------------------------------------------------------- time
+    def update(self) -> None:
+        """One SWMM routing step."""
+        self._check_open()
+        if self._t >= self._end:
+            raise RuntimeError("the run has reached its end")
+        self._before = self._now()
+        days = S.swmm_step()
+        self._advance(days)
+
+    def update_until(self, time: float) -> None:
+        """Run to ``time`` (seconds since the start), landing on it exactly.
+
+        SWMM's last routing step is cut short to land on ``time``, so a day's
+        end is a step's end and the drainage system's volumes split exactly
+        there. ``time`` must be a whole number of seconds from now.
+        """
+        self._check_open()
+        if time > self._end + 1e-6:
+            raise ValueError(f"time {time} s is past the run's end, {self._end} s")
+        stride = time - self._t
+        if stride < -1e-6:
+            raise ValueError(f"time {time} s is before the current time {self._t} s")
+        if stride <= 1e-6:
+            return
+        n = round(stride)
+        if abs(stride - n) > 1e-6:
+            raise ValueError(f"update_until moves in whole seconds; {stride} s from now isn't one")
+        self._before = self._now()
+        days = S.swmm_stride(int(n))
+        self._advance(days)
+        if abs(self._t - time) > 1e-3:
+            raise RuntimeError(f"SWMM stopped at {self._t} s, not {time} s")
+        self._t = float(time)
+
+    def _advance(self, days: float) -> None:
+        self._t = self._end if days <= 0.0 else days * 86400.0
+        self._cache = None
+
+    def next_midnight(self) -> float:
+        """The time (s) of the next calendar midnight, or the run's end if sooner."""
+        now = self.start_datetime + dt.timedelta(seconds=self._t)
+        nxt = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time())
+        return min((nxt - self.start_datetime).total_seconds(), self._end)
+
+    def get_current_time(self) -> float:
+        return self._t
+
+    def get_start_time(self) -> float:
+        return 0.0
+
+    def get_end_time(self) -> float:
+        return self._end
+
+    def get_time_step(self) -> float:
+        return self._route_step
+
+    def get_time_units(self) -> str:
+        return f"s since {self.start_datetime:%Y-%m-%d %H:%M:%S}"
+
+    # ---------------------------------------------------------------- finish
+    def finalize(self) -> None:
+        """End the run; SWMM writes its report (continuity tables included) and closes."""
+        global _active
+        if not self._open:
+            return
+        try:
+            S.swmm_end()
+            if self._write_report:
+                S.swmm_report()
+        finally:
+            S.swmm_close()
+            self._open = False
+            _active = None
+
+    def _check_open(self):
+        if not self._open:
+            raise RuntimeError("the model isn't open; call initialize() first")
+
+    # -------------------------------------------------------------- metadata
+    def get_component_name(self) -> str:
+        return self._name
+
+    def get_output_var_names(self) -> tuple[str, ...]:
+        return tuple(self._vars)
+
+    def get_input_var_names(self) -> tuple[str, ...]:
+        return (INPUT_INFLOW, INPUT_RAIN)
+
+    def get_input_item_count(self) -> int:
+        return len(self.get_input_var_names())
+
+    def get_output_item_count(self) -> int:
+        return len(self._vars)
+
+    def _var(self, name: str) -> _Var:
+        try:
+            return self._vars[name]
+        except KeyError:
+            raise KeyError(f"no variable {name!r}") from None
+
+    def get_var_grid(self, name: str) -> int:
+        return self._var(name).grid
+
+    def get_var_units(self, name: str) -> str:
+        return self._var(name).units
+
+    def get_var_type(self, name: str) -> str:
+        self._var(name)
+        return "float64"
+
+    def get_var_itemsize(self, name: str) -> int:
+        self._var(name)
+        return 8
+
+    def get_var_nbytes(self, name: str) -> int:
+        return 8 * self.get_grid_size(self.get_var_grid(name))
+
+    def get_var_location(self, name: str) -> str:
+        self._var(name)
+        return "node"
+
+    def object_ids(self, grid: int) -> list[str]:
+        """The SWMM names of a grid's points, in order."""
+        return list(self._ids[grid])
+
+    def get_object_index(self, name: str, object_id: str) -> int:
+        """Index of a SWMM object (by its name in the .inp) on a variable's grid."""
+        return self._ids[self.get_var_grid(name)].index(object_id)
+
+    # ---------------------------------------------------------------- values
+    def _values(self, name: str) -> np.ndarray:
+        self._check_open()
+        var = self._var(name)
+        if var.read is not None:
+            return np.asarray(var.read(), dtype=np.float64)
+        now = self._now()[var.cumulative]
+        base = {SINCE_START: self._start_snap, SINCE_MARK: self._mark_snap, LAST_UPDATE: self._before}[var.suffix]
+        return now - base[var.cumulative]
+
+    def get_value(self, name: str, dest: np.ndarray) -> np.ndarray:
+        dest[:] = self._values(name)
+        return dest
+
+    def get_value_ptr(self, name: str) -> np.ndarray:
+        raise NotImplementedError("SWMM's values aren't held in Python arrays; use get_value")
+
+    def get_value_at_indices(self, name: str, dest: np.ndarray, inds: np.ndarray) -> np.ndarray:
+        dest[:] = self._values(name)[inds]
+        return dest
+
+    def set_value(self, name: str, src: np.ndarray) -> None:
+        self.set_value_at_indices(name, np.arange(self.get_grid_size(self.get_var_grid(name))), src)
+
+    def set_value_at_indices(self, name: str, inds: np.ndarray, src: np.ndarray) -> None:
+        """Set an input; it holds from the next step until set again.
+
+        ``node_water__external_inflow_volume_flow_rate`` (m3 s-1) is added to
+        any inflow the .inp gives the node. Read back what entered with
+        ``drainage_system_water__external_inflow_volume*`` or the node's
+        ``node_water__lateral_inflow_volume*``.
+        ``rain_gage_water__precipitation_leq-volume_flux`` (m s-1) replaces the
+        gage's own rain from then on, for the rest of the run.
+        """
+        self._check_open()
+        inds = np.atleast_1d(np.asarray(inds, dtype=int))
+        src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
+        if not np.all(np.isfinite(src)):
+            raise ValueError(f"{name}: values must be finite")
+        if name == INPUT_INFLOW:
+            for i, q in zip(inds, src):
+                S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))
+                self._inflow[i] = q
+                self._inflow_set[i] = True
+        elif name == INPUT_RAIN:
+            if np.any(src < 0):
+                raise ValueError(f"{name}: rain can't be negative")
+            for i, r in zip(inds, src):
+                S.raingage_set_precipitation(int(i), self.units.to_rain_rate(float(r)))
+                self._rain[i] = r
+                self._rain_set[i] = True
+        else:
+            raise KeyError(f"{name!r} isn't an input; inputs are {self.get_input_var_names()}")
+        self._cache = None
+
+    # ----------------------------------------------------------------- grids
+    def get_grid_type(self, grid: int) -> str:
+        return "scalar" if grid == GRID_SYSTEM else "points"
+
+    def get_grid_rank(self, grid: int) -> int:
+        return 0 if grid == GRID_SYSTEM else 2
+
+    def get_grid_size(self, grid: int) -> int:
+        return self._n[grid]
+
+    def get_grid_node_count(self, grid: int) -> int:
+        return self._n[grid]
+
+    def get_grid_x(self, grid: int, x: np.ndarray) -> np.ndarray:
+        """Map x in the .inp's own map units ([COORDINATES], [POLYGONS] centroids); NaN where absent."""
+        x[:] = self._xy[grid][:, 0]
+        return x
+
+    def get_grid_y(self, grid: int, y: np.ndarray) -> np.ndarray:
+        y[:] = self._xy[grid][:, 1]
+        return y
+
+    def get_grid_z(self, grid: int, z: np.ndarray) -> np.ndarray:
+        raise NotImplementedError("points have no z")
+
+    def get_grid_shape(self, grid, shape):
+        raise NotImplementedError("unstructured points")
+
+    def get_grid_spacing(self, grid, spacing):
+        raise NotImplementedError("unstructured points")
+
+    def get_grid_origin(self, grid, origin):
+        raise NotImplementedError("unstructured points")
+
+    def get_grid_edge_count(self, grid):
+        raise NotImplementedError("points have no edges")
+
+    def get_grid_face_count(self, grid):
+        raise NotImplementedError("points have no faces")
+
+    def get_grid_edge_nodes(self, grid, edge_nodes):
+        raise NotImplementedError("points have no edges")
+
+    def get_grid_face_edges(self, grid, face_edges):
+        raise NotImplementedError("points have no faces")
+
+    def get_grid_face_nodes(self, grid, face_nodes):
+        raise NotImplementedError("points have no faces")
+
+    def get_grid_nodes_per_face(self, grid, nodes_per_face):
+        raise NotImplementedError("points have no faces")
+
+
+# SWMM's routing totals (attribute, variable name)
+_ROUTING_TERMS = (
+    ("dwInflow", "dry_weather_inflow"),
+    ("wwInflow", "wet_weather_inflow"),
+    ("gwInflow", "groundwater_inflow"),
+    ("iiInflow", "rdii_inflow"),
+    ("exInflow", "external_inflow"),
+    ("flooding", "flooding"),
+    ("outflow", "outflow"),
+    ("evapLoss", "evaporation"),
+    ("seepLoss", "exfiltration"),
+)
+# SWMM's runoff totals (attribute, variable name)
+_RUNOFF_TERMS = (
+    ("rainfall", "precipitation"),
+    ("runon", "runon"),
+    ("evap", "evaporation"),
+    ("infil", "infiltration"),
+    ("runoff", "runoff"),
+    ("drains", "lid_drain"),
+    ("snowRemoved", "snow_removal"),
+)

@@ -1,0 +1,123 @@
+"""The BMI interface itself."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from epaswmm_bmi import INPUT_INFLOW, INPUT_RAIN, SwmmBmi
+from epaswmm_bmi import inp as inpmod
+from epaswmm_bmi.bmi import GRID_GAGE, GRID_NODE, GRID_OUTFALL, GRID_STORAGE, GRID_SUBCATCH, GRID_SYSTEM
+
+from conftest import value
+from models import write_campus
+
+
+def test_every_variable_reads(run):
+    m = run("CMS")
+    m.update_until(8 * 3600)                    # into the first storm
+    names = m.get_output_var_names()
+    assert len(names) == len(set(names))
+    assert set(m.get_input_var_names()) <= set(names)
+    for n in names:
+        g = m.get_var_grid(n)
+        v = value(m, n)
+        assert v.shape == (m.get_grid_size(g),), n
+        assert np.all(np.isfinite(v)), n
+        assert m.get_var_units(n), n
+        assert m.get_var_type(n) == "float64"
+        assert m.get_var_nbytes(n) == 8 * v.size
+        assert m.get_var_location(n) == "node"
+    assert m.get_output_item_count() == len(names)
+
+
+def test_grids_and_objects(run):
+    m = run("CMS")
+    assert m.object_ids(GRID_SUBCATCH) == ["ROOF", "LAWN", "LOT"]
+    assert m.object_ids(GRID_NODE) == ["J1", "J2", "J3", "OUT1", "OUT2", "ST1"]
+    assert m.object_ids(GRID_OUTFALL) == ["OUT1", "OUT2"]
+    assert m.object_ids(GRID_STORAGE) == ["ST1"]
+    assert m.object_ids(GRID_GAGE) == ["RG1"]
+    assert m.get_grid_type(GRID_SYSTEM) == "scalar" and m.get_grid_size(GRID_SYSTEM) == 1
+    assert m.get_grid_type(GRID_NODE) == "points"
+    assert m.get_object_index(INPUT_INFLOW, "J3") == 2
+    x = np.empty(3)
+    assert np.all(np.isnan(m.get_grid_x(GRID_SUBCATCH, x)))   # the test model has no map
+    np.testing.assert_allclose(value(m, "subcatchment__area"), [2e4, 3e4, 1.5e4], rtol=1e-6)
+    np.testing.assert_allclose(value(m, "storage_water__volume"), [400.0], rtol=1e-3)
+
+
+def test_value_at_indices(run):
+    m = run("CFS")
+    m.update_until(9 * 3600)
+    full = value(m, "node_water__total_inflow_volume_flow_rate")
+    out = np.empty(2)
+    m.get_value_at_indices("node_water__total_inflow_volume_flow_rate", out, np.array([4, 0]))
+    np.testing.assert_array_equal(out, full[[4, 0]])
+
+
+def test_errors(run, tmp_path):
+    m = run("CMS")
+    with pytest.raises(KeyError):
+        m.get_var_units("no_such_variable")
+    with pytest.raises(KeyError):
+        m.set_value("node_water__depth", np.zeros(6))
+    with pytest.raises(ValueError):
+        m.set_value(INPUT_RAIN, np.array([-1.0]))
+    with pytest.raises(ValueError):
+        m.set_value(INPUT_INFLOW, np.full(6, np.nan))
+    with pytest.raises(NotImplementedError):
+        m.get_value_ptr("node_water__depth")
+    other = SwmmBmi()
+    with pytest.raises(RuntimeError, match="already open"):
+        other.initialize(str(write_campus(tmp_path / "b", "CFS")))
+
+
+def test_toml_config_and_report(tmp_path):
+    inp = write_campus(tmp_path / "model", "MGD")
+    cfg = tmp_path / "run.toml"
+    cfg.write_text(f'inp = "{inp}"\nrun_dir = "out/a"\n')
+    m = SwmmBmi()
+    m.initialize(str(cfg))
+    try:
+        assert m.rpt_path == (tmp_path / "out" / "a" / "campus_mgd.rpt").resolve()
+        m.update_until(m.get_end_time())
+    finally:
+        m.finalize()
+    assert "Flow Routing Continuity" in m.rpt_path.read_text()
+    m.finalize()                                 # twice is fine
+
+
+def test_inflow_holds_until_set_again(run):
+    m = run("CMS", pollutants=False)
+    j = m.get_object_index(INPUT_INFLOW, "J3")
+    m.set_value_at_indices(INPUT_INFLOW, np.array([j]), np.array([0.02]))
+    m.mark()
+    m.update_until(86400)
+    day1 = value(m, "drainage_system_water__external_inflow_volume_since_mark")[0]
+    m.mark()
+    m.update_until(2 * 86400)
+    day2 = value(m, "drainage_system_water__external_inflow_volume_since_mark")[0]
+    assert day2 == pytest.approx(0.02 * 86400, rel=1e-12)    # held all day
+    assert day1 == pytest.approx(0.02 * 86400 - 0.02 * 15, rel=1e-12)  # ramped in over the first step
+    m.set_value_at_indices(INPUT_INFLOW, np.array([j]), np.array([0.0]))
+    m.mark()
+    m.update_until(3 * 86400)
+    day3 = value(m, "drainage_system_water__external_inflow_volume_since_mark")[0]
+    assert day3 == pytest.approx(0.02 * 15, rel=1e-12)       # ramped out over the first step
+    # the water set entered the node and the system, and nothing else did
+    assert day1 + day2 + day3 == pytest.approx(0.02 * 2 * 86400, rel=1e-12)
+
+
+def test_inp_reader(tmp_path):
+    p = tmp_path / "x.inp"
+    p.write_text(
+        "[POLLUTANTS]\n;;comment\nTSS MG/L 0 0\n\"E coli\" #/L 0 0 ; trailing\n"
+        "[COORDINATES]\nJ1 10 20\n[POLYGONS]\nS1 0 0\nS1 2 0\nS1 2 2\nS1 0 2\n[SYMBOLS]\nRG1 5 5\n"
+    )
+    s = inpmod.read_sections(p)
+    assert inpmod.pollutant_units(s) == {"TSS": "MG/L", "E coli": "#/L"}
+    c = inpmod.coordinates(s)
+    assert c["node"]["J1"] == (10.0, 20.0)
+    assert c["subcatchment"]["S1"] == (1.0, 1.0)
+    assert c["gage"]["RG1"] == (5.0, 5.0)
