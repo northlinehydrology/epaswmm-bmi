@@ -10,9 +10,10 @@ The rules below follow from that.
 
 - **Report a bug.** Open an issue with your swmm-toolkit version, platform and Python, what you ran and what
   happened. A small `.inp` that shows it is the most useful thing to attach.
-- **Share a test model.** The tests run on one synthetic campus (`tests/models.py`). A public model that uses
-  LID controls, RDII, snowmelt, pumps, controls or a dynamic-wave network much larger than the campus would widen
-  the tests most.
+- **Share a test model.** The tests run on a synthetic campus in two seasons (`tests/models.py`) and seven public
+  models (`tests/data`). A real, public city or campus model, larger than these and with its own calibration, would
+  widen them most. Groundwater (`[GROUNDWATER]`) on more than one subcatchment, and evaporation from a file or
+  temperature series, aren't yet in any of them.
 - **Ask for a variable.** Say what you want to read or set, which SWMM result or total holds it, and what you would
   check it against.
 - **Pull requests** are welcome for fixes, variables, tests and documentation. For a larger change (a new

@@ -25,11 +25,14 @@ that must conserve.
 **Status:** 0.1.0, not yet released to PyPI. It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
-- the suite: 49 tests, nearly all on a three-day campus model written in all six flow units;
-- CSDMS's BMI conformance tests;
+- the suite: 118 tests, run on a three-day test campus written in all six flow units, the same campus in winter
+  (snow, RDII, an LID, a pump under a control rule), and seven public models (EPA's examples and pyswmm's test
+  models);
+- CSDMS's BMI conformance tests, on the campus and on each public model;
 - the wheel installed on its own.
 
-[docs/swmm-notes.md](docs/swmm-notes.md) covers the SWMM behaviour it accounts for.
+[docs/swmm-notes.md](docs/swmm-notes.md) covers the SWMM behaviour it accounts for, including two bugs in
+swmm-toolkit 0.17.0 that the wrapper works around.
 
 ## Why
 
@@ -43,6 +46,32 @@ water and mass:
 The exchange has to conserve. That takes volumes integrated the way SWMM integrates them, split at the same instant
 the basin model's day ends, in units both sides agree on. SWMM's own APIs give instantaneous rates in the model's
 units, and cumulative totals in a mix of units (some converted, some not), on two clocks (runoff and routing).
+
+## What it shows
+
+From `examples/tour.py`, on the test campus: three subcatchments, a pond, two outfalls and two storms, the second
+across midnight.
+
+![Figure 1. Two outfalls at every 30 s routing step, split into days at midnight](docs/figures/tour-outfalls.png)
+
+*Each outfall's flow at every routing step SWMM takes, and the day's volume as a ledger books it: `mark()` at
+midnight, `update_until` the next midnight, then the outfall volume since the mark. The second storm runs across
+midnight, so its water is split exactly at 48 h.*
+
+The same run a day at a time, in m³ (TSS in kg). Every number is a day's volume or load since the mark:
+
+| Day | Rain | Infiltration | Evaporation | Dry weather + groundwater in | Outfalls | Flooded | Pond seepage | TSS out (kg) |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 5,200 | 1,249 | 98 | 365 | 4,319 | 244 | 52 | 169.1 |
+| 2 | 569 | 243 | 13 | 405 | 561 | 0 | 4 | 50.4 |
+| 3 | 731 | 312 | 60 | 438 | 935 | 0 | 14 | 59.2 |
+
+Over the run, the land surface's residual is −0.37 m³ and the drainage system's −0.60 m³: SWMM's own continuity
+errors, −0.006% and −0.010%, which the wrapper reproduces rather than adds to.
+
+```bash
+uv run --group examples python examples/tour.py     # the figure and the table
+```
 
 ## How it works
 
@@ -277,7 +306,9 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   what exists and what a patch would be.
 - **Pinned.** Tied to swmm-toolkit 0.17.x. Some of SWMM's totals come back from the toolkit unconverted, and the
   wrapper relies on knowing which.
-- **Not covered by these tests:** quality at nodes other than outfalls; LID-level results; hot starts.
+- **Models without links.** SWMM keeps no node, outfall or storage statistics for them, and swmm-toolkit's calls
+  for them crash. The wrapper skips those calls and leaves out the variables built on them, with a warning.
+- **Not offered yet:** quality at nodes other than outfalls; LID-level results; saving and restoring state.
 - **`get_value_ptr` isn't supported.** SWMM's values aren't held in Python arrays.
 
 ## Gotchas
@@ -313,8 +344,8 @@ uv run pytest
 
 CI (`.github/workflows/test.yml`) runs on Ubuntu, macOS 15 and Windows:
 
-- on every push: the suite, CSDMS's BMI conformance tests in U.S. and SI units, the example, and the wheel
-  installed alone into a new environment and run against the suite;
+- on every push: the suite, CSDMS's BMI conformance tests on the campus in U.S. and SI units and on each public
+  model, the examples, and the wheel installed alone into a new environment and run against the suite;
 - nightly: the newest release of every dependency on Python 3.11 and 3.14, and the newest swmm-toolkit past the
   pin, as an early warning.
 
@@ -334,12 +365,22 @@ The test model (`tests/models.py`) is a small campus written in any flow unit, f
 
 Every term of SWMM's water balance is non-zero.
 
+Two more sets of models, so the tests aren't only on a model written for them:
+
+- **The campus in winter** (`features_inp`): snow with plowing, RDII, a bioretention cell with an underdrain, a pump
+  under a control rule, and an E. coli count pollutant, in dynamic and kinematic wave, CMS and CFS.
+- **Seven public models** in `tests/data`: EPA's Examples 1 to 3 and the street-inlet example from swmm-toolkit's
+  tests, and three of pyswmm's test models (sources and licenses in `tests/data/README.md`). Between them they bring
+  kinematic wave, pumps, weirs, street inlets, LIDs, MGD units, a model with no links and one with no
+  subcatchments.
+
 | File | Checks |
 |---|---|
 | `test_balance.py` | The run's balance against SWMM's continuity report, in all six flow units. The residual reproduces SWMM's error. Objects sum to system totals. Six-unit agreement. Daily volumes sum to the run's |
 | `test_units.py` | Each conversion. A set inflow and set rain are the same water in all six units |
 | `test_stepping.py` | Midnight landings with a 37 s step and with a variable step. Step-by-step equals day-by-day. Drainage volumes split exactly at midnight. The runoff clock. Bad times |
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
+| `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
 | `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold |
 | `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
 

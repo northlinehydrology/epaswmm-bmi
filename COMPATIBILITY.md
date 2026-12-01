@@ -17,6 +17,9 @@ when that reading has been done and the full suite passes on it. `pyproject.toml
 - A new swmm-toolkit is added when its getters and totals have been read against the solver source it pins
   (`toolkit.c`, `stats.c`, `massbal.c`, `swmm5.c`), `docs/swmm-notes.md` is updated for anything that changed, and
   the full suite passes on all three platforms. Then the pin in `pyproject.toml` moves.
+- Two bugs in swmm-toolkit 0.17.0 are worked around (docs/swmm-notes.md): subcatchment loads converted twice, and
+  statistics calls that crash in a model without links. A new toolkit is checked for both; if either is fixed, the
+  workaround changes with the pin.
 - The nightly canary runs the newest toolkit on PyPI past the pin. When it fails, the next toolkit needs work here
   before it is supported.
 - EPA's own Python package, `epaswmm` (5.3.0.dev, PyPI), targets a different, newer SWMM API. It isn't supported;
