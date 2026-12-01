@@ -1,5 +1,6 @@
 # epaswmm-bmi
 
+[![PyPI](https://img.shields.io/pypi/v/epaswmm-bmi)](https://pypi.org/project/epaswmm-bmi/)
 [![test](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml)
 
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for EPA SWMM 5, the Storm Water Management
@@ -22,7 +23,7 @@ With these, a driver that steps several models one day at a time, such as
 [Basin Ledger](https://github.com/northlinehydrology/basinledger), can book SWMM's daily water and loads in a ledger
 that must conserve.
 
-**Status:** 0.1.0, not yet released to PyPI. It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
+**Status:** 0.1.0, released 2026-11-30 on [PyPI](https://pypi.org/project/epaswmm-bmi/). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
 - the suite: 118 tests, run on a three-day test campus written in all six flow units, the same campus in winter
@@ -52,7 +53,7 @@ units, and cumulative totals in a mix of units (some converted, some not), on tw
 From `examples/tour.py`, on the test campus: three subcatchments, a pond, two outfalls and two storms, the second
 across midnight.
 
-![Figure 1. Two outfalls at every 30 s routing step, split into days at midnight](docs/figures/tour-outfalls.png)
+![Figure 1. Two outfalls at every 30 s routing step, split into days at midnight](https://raw.githubusercontent.com/northlinehydrology/epaswmm-bmi/main/docs/figures/tour-outfalls.png)
 
 *Each outfall's flow at every routing step SWMM takes, and the day's volume as a ledger books it: `mark()` at
 midnight, `update_until` the next midnight, then the outfall volume since the mark. The second storm runs across
@@ -104,11 +105,11 @@ flowchart LR
 ## Install
 
 ```bash
-pip install epaswmm-bmi            # once released; or: uv add epaswmm-bmi
+pip install epaswmm-bmi            # or: uv add epaswmm-bmi
 ```
 
 It needs Python 3.11 or later. swmm-toolkit brings SWMM as a wheel for Linux, macOS and Windows, so no compiler is
-needed. Until the first release, install from GitHub:
+needed. The development version comes from GitHub:
 
 ```bash
 pip install "epaswmm-bmi @ git+https://github.com/northlinehydrology/epaswmm-bmi"
