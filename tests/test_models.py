@@ -101,6 +101,8 @@ def _run(path: Path):
         out["area_ft2"] = m._total_area_ft2
         out["outfalls"] = m.object_ids(2)
         out["pollutants"] = list(m.pollutants)
+        out["conc_units"] = list(m._conc_units)
+        out["subcatchments"] = m.object_ids(0)
         out["has_node_stats"] = m._has_node_stats
         out["inlets"] = "[INLETS]" in path.read_text()
     finally:
@@ -196,9 +198,38 @@ def test_loads_against_outfall_table(model_path):
     for k, name in enumerate(out["outfalls"]):
         row = re.search(rf"^\s+{re.escape(name)}\s+(\d.*)$", block, re.M).group(1).split()
         for p, pol in enumerate(out["pollutants"]):
-            printed = float(row[4 + p]) * to_kg
             got = out["values"][f"outfall_water_{_slug(pol)}__outflow_mass"][k]
-            assert got == pytest.approx(printed, abs=0.0005 * to_kg + 1e-5 * printed), (name, pol)
+            _check_printed(got, float(row[4 + p]), out["conc_units"][p], to_kg, (name, pol))
+
+
+def test_washoff_against_report(model_path):
+    """Each subcatchment's washoff load against SWMM's washoff table.
+
+    swmm-toolkit 0.17.0 returns these converted twice (docs/swmm-notes.md); the wrapper undoes it.
+    """
+    m, out = _run(model_path)
+    if not out["pollutants"] or not out["subcatchments"]:
+        pytest.skip("no pollutants or no subcatchments")
+    text = m.rpt_path.read_text()
+    block = text[text.index("Subcatchment Washoff Summary"):]
+    to_kg = 1.0 if m.units.is_si else 1e-6 / 2.203e-6
+    for k, name in enumerate(out["subcatchments"]):
+        row = re.search(rf"^\s+{re.escape(name)}\s+(-?\d.*)$", block, re.M).group(1).split()
+        for p, pol in enumerate(out["pollutants"]):
+            got = out["values"][f"subcatchment_water_{_slug(pol)}__washoff_mass"][k]
+            _check_printed(got, float(row[p]), out["conc_units"][p], to_kg, (name, pol))
+
+
+def _check_printed(got, printed, conc_units, to_kg, what):
+    """A load against SWMM's table: kg (or lb) to three decimals, or a count's log10 to three."""
+    if conc_units == "#/L":
+        if printed == 0.0:
+            assert got == 0.0, what
+        else:
+            assert np.log10(got) == pytest.approx(printed, abs=0.0006), what
+    else:
+        printed *= to_kg
+        assert got == pytest.approx(printed, abs=0.0005 * to_kg + 1e-5 * printed), what
 
 
 class _Zeros(dict):

@@ -226,6 +226,7 @@ def features_inp(flow_units: str = "CMS", *, routing: str = "DYNWAVE") -> str:
     - LID: bioretention cells on the lawn with an underdrain to J1;
     - a pump with a control rule draining the pond, whose outlet pipe becomes an
       overflow 1.5 m up;
+    - E. coli, a pollutant counted rather than weighed (#/L);
     - kinematic-wave routing as an option.
 
     Written in CMS or CFS. Unlike campus_inp, the two versions aren't held to
@@ -256,6 +257,10 @@ def features_inp(flow_units: str = "CMS", *, routing: str = "DYNWAVE") -> str:
     s = s.replace(f"LOT  RG1 ST1 {f(ha(1.5))} 85  {f(m(150))} 1.5 0", f"LOT  RG1 ST1 {f(ha(1.5))} 85  {f(m(150))} 1.5 0 SP1")
     # the pond's pipe becomes an overflow; a pump drains it
     s = s.replace(f"C3 ST1 J3   {f(m(60))}  0.013 0 0 0 0", f"C3 ST1 J3   {f(m(60))}  0.013 {f(m(1.5))} 0 0 0")
+    # a count pollutant: E. coli as an event mean concentration
+    s = s.replace("TP  UG/L 20 50  0 0   NO * 0 0 0", "TP  UG/L 20 50  0 0   NO * 0 0 0\nECOLI #/L 0 0 0 0 NO * 0 0 0")
+    s = s.replace("urban TP  NONE 0 0 0 AREA", "urban TP  NONE 0 0 0 AREA\nurban ECOLI NONE 0 0 0 AREA")
+    s = s.replace("urban TP  EMC 150 0 0 0", "urban TP  EMC 150 0 0 0\nurban ECOLI EMC 5000 0 0 0")
 
     temps = []
     for k in range(3 * 24 + 1):
