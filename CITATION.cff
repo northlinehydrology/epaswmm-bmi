@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use epaswmm-bmi in your work, please cite it as below."
+title: "epaswmm-bmi: EPA SWMM 5 through the Basic Model Interface, in SI units, with volumes a daily ledger can book"
+type: software
+authors:
+  - family-names: Sommerlot
+    given-names: Andrew
+    affiliation: Northline Hydrology
+version: 0.1.0
+license: BSD-3-Clause
+repository-code: "https://github.com/northlinehydrology/epaswmm-bmi"
+keywords:
+  - hydrology
+  - stormwater
+  - SWMM
+  - Basic Model Interface
+  - BMI
+  - model coupling
+references:
+  - type: software
+    title: "Storm Water Management Model (SWMM)"
+    authors:
+      - name: "U.S. Environmental Protection Agency"
+    repository-code: "https://github.com/USEPA/Stormwater-Management-Model"
+  - type: article
+    title: "PySWMM: The Python Interface to Stormwater Management Model (SWMM)"
+    authors:
+      - family-names: McDonnell
+        given-names: Bryant E.
+      - name: "and others"
+    journal: "Journal of Open Source Software"
+    year: 2020
+    doi: 10.21105/joss.02292
