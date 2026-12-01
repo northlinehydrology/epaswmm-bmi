@@ -129,6 +129,7 @@ Or a TOML file, to put the report and output files elsewhere:
 inp = "campus.inp"
 run_dir = "runs/a"      # campus.rpt and campus.out go here
 report = true           # SWMM's report at finalize (the default)
+last_update = true      # false drops the *_last_update volumes (see Performance)
 ```
 
 `examples/daily.py` runs the test campus a day at a time and prints each day's water:
@@ -208,7 +209,7 @@ coordinates, or NaN where it has none.
 
 - as named: since the run's start;
 - with `_since_mark`: since the last `mark()`;
-- with `_last_update`: over the last `update()` or `update_until()`.
+- with `_last_update`: over the last `update()` or `update_until()`; dropped by `last_update=False`.
 
 | Variable | Grid | Units |
 |---|---|---|
@@ -231,6 +232,23 @@ coordinates, or NaN where it has none.
 - SWMM's own error percentage.
 
 The tests check that the residual over the inflow is SWMM's error, to 1e-9.
+
+## Performance
+
+`tools/time_large.py` times a chain of 500 subcatchments, 500 junctions and 500 pipes over two days (dynamic wave,
+variable step, one pollutant), on an Apple silicon Mac:
+
+| Run | Time |
+|---|---|
+| SWMM alone, two days | 2.77 s |
+| The wrapper a day at a time (`mark`, `update_until(midnight)`, read the day's volumes) | 2.79 s |
+| The first 6 hours, 721 steps by `update()`: SWMM alone | 0.07 s |
+| ... the wrapper | 1.26 s |
+| ... the wrapper with `last_update=False` | 0.08 s |
+
+A day at a time costs nothing that matters: the wrapper reads SWMM's totals twice a day. Stepping by `update()`, it
+reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi(last_update=False)` (or
+`last_update = false` in the TOML) drops them and stops the reads.
 
 ## Strengths
 
