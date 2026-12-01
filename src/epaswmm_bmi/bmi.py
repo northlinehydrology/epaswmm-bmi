@@ -67,18 +67,24 @@ class SwmmBmi(Bmi):
         inp = "campus.inp"
         run_dir = "runs/a"        # optional: where the .rpt and .out files go
         report = true             # optional: write SWMM's report at finalize
+        last_update = true        # optional: false drops the *_last_update volumes
 
     Time is in seconds since the model's START_DATE and START_TIME. ``update``
     takes one SWMM routing step; ``update_until(t)`` lands exactly on ``t``
     (whole seconds), shortening SWMM's last routing step to get there.
     Every value is in SI: m, m2, m3, m3 s-1, m s-1, kg, kg m-3, kg s-1.
+
+    ``last_update=False`` (or ``last_update = false`` in the TOML) drops the
+    ``*_last_update`` volumes, so ``update()`` no longer reads SWMM's totals
+    before every step. Stepping by ``update()`` is then as fast as SWMM alone.
     """
 
     _name = "EPA SWMM 5 (epaswmm-bmi)"
 
-    def __init__(self):
+    def __init__(self, last_update: bool = True):
         self._open = False
         self._vars: dict[str, _Var] = {}
+        self._track_last_update = last_update
 
     # ------------------------------------------------------------------ setup
     def initialize(self, config_file: str | None = None) -> None:
@@ -96,6 +102,7 @@ class SwmmBmi(Bmi):
             inp = (cfg_path.parent / cfg["inp"]).resolve()
             run_dir = (cfg_path.parent / cfg.get("run_dir", inp.parent)).resolve()
             self._write_report = bool(cfg.get("report", True))
+            self._track_last_update = bool(cfg.get("last_update", self._track_last_update))
         else:
             inp = cfg_path.resolve()
             run_dir = inp.parent
@@ -288,6 +295,8 @@ class SwmmBmi(Bmi):
             cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__outflow_mass", LOAD_SI_UNITS[cu]))
         for key, grid, base, units in cum:
             for sfx in SUFFIXES:
+                if sfx == LAST_UPDATE and not self._track_last_update:
+                    continue
                 v[base + sfx] = _Var(grid, units, cumulative=key, suffix=sfx)
 
         # a variable on a grid with no objects (no subcatchments, no storage units, no gages) isn't offered:
@@ -435,7 +444,8 @@ class SwmmBmi(Bmi):
         self._check_open()
         if self._t >= self._end:
             raise RuntimeError("the run has reached its end")
-        self._before = self._now()
+        if self._track_last_update:
+            self._before = self._now()
         days = S.swmm_step()
         self._advance(days)
 
@@ -457,7 +467,8 @@ class SwmmBmi(Bmi):
         n = round(stride)
         if abs(stride - n) > 1e-6:
             raise ValueError(f"update_until moves in whole seconds; {stride} s from now isn't one")
-        self._before = self._now()
+        if self._track_last_update:
+            self._before = self._now()
         days = S.swmm_stride(int(n))
         self._advance(days)
         if abs(self._t - time) > 1e-3:

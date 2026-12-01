@@ -135,3 +135,34 @@ def test_bad_times(run):
     m.update_until(m.get_end_time())
     with pytest.raises(RuntimeError):
         m.update()
+
+
+def test_without_last_update(tmp_path):
+    """last_update=False: no *_last_update volumes, and update() reads nothing from SWMM between steps."""
+    from epaswmm_bmi import SwmmBmi
+    from models import write_campus
+
+    m = SwmmBmi(last_update=False)
+    m.initialize(str(write_campus(tmp_path, "CMS")))
+    try:
+        names = m.get_output_var_names()
+        assert not [n for n in names if n.endswith("_last_update")]
+        assert "outfall_water__outflow_volume_since_mark" in names
+        snaps = 0
+        real = m._snapshot
+
+        def counting():
+            nonlocal snaps
+            snaps += 1
+            return real()
+
+        m._snapshot = counting
+        for _ in range(100):
+            m.update()
+        assert snaps == 0
+        m.update_until(DAY)
+        assert snaps == 0
+        assert value(m, "outfall_water__outflow_volume")[0] > 0
+        assert snaps == 1
+    finally:
+        m.finalize()
