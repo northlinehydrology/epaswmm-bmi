@@ -25,7 +25,7 @@ that must conserve.
 **Status:** 0.1.0, not yet released to PyPI. It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
-- the suite: 48 tests on a three-day campus model written in all six flow units;
+- the suite: 49 tests, nearly all on a three-day campus model written in all six flow units;
 - CSDMS's BMI conformance tests;
 - the wheel installed on its own.
 
@@ -322,6 +322,7 @@ Every term of SWMM's water balance is non-zero.
 | `test_stepping.py` | Midnight landings with a 37 s step and with a variable step. Step-by-step equals day-by-day. Drainage volumes split exactly at midnight. The runoff clock. Bad times |
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
 | `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold |
+| `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
 
 ## Prior work
 

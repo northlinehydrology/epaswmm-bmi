@@ -47,9 +47,17 @@ CI runs the same on Linux, macOS and Windows (`.github/workflows/test.yml`).
 
 ## Releasing
 
-Bump `version` in `pyproject.toml` and `__version__` in `src/epaswmm_bmi/__init__.py`, move the changelog's section
-from "unreleased" to the date, and push a tag `v<version>`. `.github/workflows/publish.yml` tests on all three
-platforms, publishes to PyPI by trusted publishing and makes the GitHub release.
+A version bump is one change, made together:
+
+1. `version` in `pyproject.toml` and `__version__` in `src/epaswmm_bmi/__init__.py`.
+2. The README, checked against the code: the status line's version and test counts, the variables, the limits, the
+   install notes, and anything the release changed.
+3. The changelog's section for the version, from "unreleased" to the date. It becomes the GitHub release's notes.
+4. `CITATION.cff`'s version and date, and `COMPATIBILITY.md` if the supported swmm-toolkit changed.
+
+`tests/test_release.py` fails if the versions in these files disagree. Then push a tag `v<version>`.
+`.github/workflows/publish.yml` checks the tag against the version, tests on all three platforms, publishes to PyPI
+by trusted publishing, and makes the GitHub release.
 
 ## Conduct
 
