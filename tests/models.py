@@ -214,3 +214,105 @@ def write_campus(folder: Path, flow_units: str = "CMS", name: str | None = None,
     path = folder / (name or f"campus_{flow_units.lower()}.inp")
     path.write_text(campus_inp(flow_units, **kw))
     return path
+
+
+def features_inp(flow_units: str = "CMS", *, routing: str = "DYNWAVE") -> str:
+    """The campus in winter, with the SWMM features the campus alone leaves out.
+
+    - snow: a temperature series from -8 to +9 C, snowpacks on the roof and the
+      lot with plowing that removes snow from the system, so the first storm
+      falls as snow and melts over the next two days;
+    - RDII: a unit hydrograph putting rain-derived inflow into J2;
+    - LID: bioretention cells on the lawn with an underdrain to J1;
+    - a pump with a control rule draining the pond, whose outlet pipe becomes an
+      overflow 1.5 m up;
+    - kinematic-wave routing as an option.
+
+    Written in CMS or CFS. Unlike campus_inp, the two versions aren't held to
+    agree with each other (snowmelt and LID parameters don't convert cleanly
+    enough to make one model), only each with its own report.
+    """
+    if flow_units not in ("CMS", "CFS"):
+        raise ValueError("features_inp is written in CMS or CFS")
+    us = flow_units == "CFS"
+    m = (lambda x: x / FT) if us else (lambda x: x)
+    mm = (lambda x: x / 25.4) if us else (lambda x: x)
+    ha = (lambda x: x / HA_PER_AC) if us else (lambda x: x)
+    m2 = (lambda x: x / FT ** 2) if us else (lambda x: x)
+    temp = (lambda c: c * 9 / 5 + 32) if us else (lambda c: c)
+    melt = (lambda x: x / 25.4 / 1.8) if us else (lambda x: x)        # mm/hr/C -> in/hr/F
+    q = (lambda cms: cms / CFS) if us else (lambda cms: cms)
+
+    def f(x):
+        return repr(float(x))
+
+    s = campus_inp(flow_units)
+    s = s.replace("06/01/2026", "02/01/2026").replace("06/02/2026", "02/02/2026")
+    s = s.replace("06/03/2026", "02/03/2026").replace("06/04/2026", "02/04/2026")
+    s = s.replace("TS1 06/", "TS1 02/")
+    s = s.replace("FLOW_ROUTING         DYNWAVE", f"FLOW_ROUTING         {routing}")
+    # snowpacks on the roof and the lot (the subcatchment line's last column)
+    s = s.replace(f"ROOF RG1 J1  {f(ha(2.0))} 100 {f(m(200))} 1.0 0", f"ROOF RG1 J1  {f(ha(2.0))} 100 {f(m(200))} 1.0 0 SP1")
+    s = s.replace(f"LOT  RG1 ST1 {f(ha(1.5))} 85  {f(m(150))} 1.5 0", f"LOT  RG1 ST1 {f(ha(1.5))} 85  {f(m(150))} 1.5 0 SP1")
+    # the pond's pipe becomes an overflow; a pump drains it
+    s = s.replace(f"C3 ST1 J3   {f(m(60))}  0.013 0 0 0 0", f"C3 ST1 J3   {f(m(60))}  0.013 {f(m(1.5))} 0 0 0")
+
+    temps = []
+    for k in range(3 * 24 + 1):
+        c = -8.0 + 17.0 * k / 72.0                    # -8 C to +9 C over the three days
+        day, hh = divmod(k, 24)
+        temps.append(f"TT 02/{1 + day:02d}/2026 {hh:02d}:00 {f(temp(c))}")
+
+    s += f"""
+[TEMPERATURE]
+TIMESERIES TT
+SNOWMELT {f(temp(1.0))} 0.5 0.6 {f(m(200.0))} 43.0 0
+
+[SNOWPACKS]
+SP1 PLOWABLE   {f(melt(0.05))} {f(melt(0.10))} {f(temp(0.0))} 0.1 0 0 0.5
+SP1 IMPERVIOUS {f(melt(0.05))} {f(melt(0.10))} {f(temp(0.0))} 0.1 0 0 {f(mm(25.0))}
+SP1 PERVIOUS   {f(melt(0.05))} {f(melt(0.10))} {f(temp(0.0))} 0.1 0 0 {f(mm(25.0))}
+SP1 REMOVAL    {f(mm(10.0))} 0.5 0.0 0.0 0.0 0.0
+
+[HYDROGRAPHS]
+UH1 RG1
+UH1 All Short  0.04 1.0 2.0
+UH1 All Medium 0.02 4.0 6.0
+
+[RDII]
+J2 UH1 {f(ha(10.0))}
+
+[LID_CONTROLS]
+BR1 BC
+BR1 SURFACE {f(mm(150))} 0.0 0.1 1.0 5
+BR1 SOIL    {f(mm(450))} 0.5 0.2 0.1 {f(mm(50))} 10.0 {f(mm(90))}
+BR1 STORAGE {f(mm(300))} 0.75 {f(mm(2.5))} 0
+BR1 DRAIN   {f(3.0 / 25.4 ** 0.5 if us else 3.0)} 0.5 {f(mm(150))} 6 0 0
+
+[LID_USAGE]
+LAWN BR1 10 {f(m2(50.0))} 0 0 30 0 * J1 0
+
+[PUMPS]
+P1 ST1 J3 PC1 OFF 0 0
+
+[CONTROLS]
+RULE R1
+IF NODE ST1 DEPTH > {f(m(1.0))}
+THEN PUMP P1 STATUS = ON
+ELSE PUMP P1 STATUS = OFF
+
+[CURVES]
+PC1 Pump3 {f(m(0.0))} {f(q(0.06))}
+PC1       {f(m(3.0))} {f(q(0.03))}
+PC1       {f(m(6.0))} {f(q(0.0))}
+
+[TIMESERIES]
+""" + "\n".join(temps) + "\n"
+    return s
+
+
+def write_features(folder: Path, flow_units: str = "CMS", name: str | None = None, **kw) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (name or f"features_{flow_units.lower()}_{kw.get('routing', 'DYNWAVE').lower()}.inp")
+    path.write_text(features_inp(flow_units, **kw))
+    return path
