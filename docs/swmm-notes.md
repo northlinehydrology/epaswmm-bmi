@@ -81,14 +81,24 @@ The objects' volumes add up to the system's terms, with these exceptions. Each i
 - **Flooding.** A node's flooded volume (`NodeStats.volFlooded`) is summed as overflow times step, at each step's
   end. The system's flooding loss is a trapezoid. Over a run they agree to a few parts per million. With street
   inlets, flooded water re-enters the system, so the nodes count flooding the system never loses.
-- **Storage losses.** A storage unit's evaporation and seepage (`StorageStats`) are also summed at each step's end,
-  the system's as a trapezoid. They agree to about 1e-4 over a run.
+- **Storage losses.** A storage unit's evaporation and seepage (`StorageStats`) are the volumes each step took
+  from it, summed. The system's terms convert the same volumes to rates and integrate them as trapezoids across
+  steps of different lengths. With a fixed routing step the two agree exactly. With a variable step they don't: in
+  Basin Ledger's synthetic campus, a pond draining its starting water had 59.2 m3 of seepage by its own steps and
+  61.2 m3 in the system's term, 3.3% apart. The unit's sum is what left the pond, so a ledger books that, and the
+  difference is SWMM's own integration error.
 - **Outflow.** The outfalls' volumes sum to no more than the system's outflow. SWMM also counts water leaving at a
   node with nowhere to send it.
 
 For a ledger: book a node's or a unit's share from these, and the system's total from the continuity terms.
 
 ## Models SWMM doesn't keep statistics for
+
+- **Before the report starts.** SWMM keeps node, outfall and storage statistics only from `REPORT_START_DATE` and
+  `REPORT_START_TIME` (`stats_updateFlowStats` returns before then). A report starting after the run would leave the
+  days before it out of node lateral inflow and flooding volumes, storage losses and outfall loads (in the test campus
+  with the report a day late, the first day's flooding read as zero). The wrapper moves the report's start to the run's
+  before SWMM starts, with a warning; SWMM's report and output file then cover the whole run.
 
 - **No links.** SWMM allocates node, outfall and storage statistics only when a model has links (`stats.c`,
   `stats_open`), and updates them only then (`routing.c`). Without links, swmm-toolkit 0.17.0's `node_get_stats`,
