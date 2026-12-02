@@ -259,3 +259,29 @@ def test_initialize_again_on_another_model(tmp_path):
             assert np.all(np.isfinite(value(m, n))), n
     finally:
         m.finalize()
+
+
+def test_indices_are_checked_before_anything_is_set(run):
+    m = run("CMS")
+    mask = np.zeros(6, dtype=bool)
+    mask[5] = True
+    with pytest.raises(TypeError, match=INPUT_INFLOW):
+        m.set_value_at_indices(INPUT_INFLOW, mask, 0.01)          # would have set nodes 0 and 1
+    with pytest.raises(TypeError, match=INPUT_INFLOW):
+        m.set_value_at_indices(INPUT_INFLOW, np.array([0.0, 2.0]), 0.01)
+    for bad in ([0, 99], [-1]):
+        with pytest.raises(IndexError, match=INPUT_INFLOW):
+            m.set_value_at_indices(INPUT_INFLOW, np.array(bad), 0.05)
+    with pytest.raises(IndexError, match=INPUT_RAIN):
+        m.set_value_at_indices(INPUT_RAIN, np.array([1]), 1e-6)
+    with pytest.raises(ValueError, match=INPUT_INFLOW):
+        m.set_value(INPUT_INFLOW, np.zeros(3))
+    with pytest.raises(IndexError, match="node_water__depth"):
+        m.get_value_at_indices("node_water__depth", np.empty(1), np.array([6]))
+    np.testing.assert_array_equal(value(m, INPUT_INFLOW), np.zeros(6))
+    m.update()
+    # SWMM was given nothing: node J1 (index 0) has only its dry weather flow
+    assert value(m, "drainage_system_water__external_inflow_volume")[0] == 0.0
+    m.set_value_at_indices(INPUT_INFLOW, [], [])                  # nothing to set
+    m.set_value_at_indices(INPUT_INFLOW, [5], 0.01)              # a list of ints, one value for them all
+    assert value(m, INPUT_INFLOW)[5] == 0.01

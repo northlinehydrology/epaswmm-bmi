@@ -645,8 +645,23 @@ class SwmmBmi(Bmi):
         raise NotImplementedError("SWMM's values aren't held in Python arrays; use get_value")
 
     def get_value_at_indices(self, name: str, dest: np.ndarray, inds: np.ndarray) -> np.ndarray:
-        dest[:] = self._values(name)[inds]
+        self._check_open()
+        dest[:] = self._values(name)[self._indices(name, inds)]
         return dest
+
+    def _indices(self, name: str, inds) -> np.ndarray:
+        """A variable's indices, checked whole before any is used: integers, each a point of its grid."""
+        a = np.atleast_1d(np.asarray(inds))
+        if a.size == 0:
+            return a.astype(np.intp)
+        if a.dtype.kind not in "iu":
+            # a boolean mask would be read as the indices 0 and 1
+            raise TypeError(f"{name}: indices must be integers, not {a.dtype}")
+        n = self.get_grid_size(self.get_var_grid(name))
+        bad = a[(a < 0) | (a >= n)]
+        if bad.size:
+            raise IndexError(f"{name}: indices {bad.tolist()} are outside its grid's 0 to {n - 1}")
+        return a.astype(np.intp)
 
     def set_value(self, name: str, src: np.ndarray) -> None:
         self.set_value_at_indices(name, np.arange(self.get_grid_size(self.get_var_grid(name))), src)
@@ -662,24 +677,28 @@ class SwmmBmi(Bmi):
         gage's own rain from then on, for the rest of the run.
         """
         self._check_open()
-        inds = np.atleast_1d(np.asarray(inds, dtype=int))
-        src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
-        if not np.all(np.isfinite(src)):
-            raise ValueError(f"{name}: values must be finite")
         if name not in self.get_input_var_names():
             raise KeyError(f"{name!r} isn't an input; inputs are {self.get_input_var_names()}")
+        # everything is checked before SWMM is given any value, so a bad call sets nothing
+        inds = self._indices(name, inds)
+        try:
+            src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
+        except ValueError:
+            raise ValueError(f"{name}: {np.size(src)} values for {inds.size} indices") from None
+        if not np.all(np.isfinite(src)):
+            raise ValueError(f"{name}: values must be finite")
         if name == INPUT_INFLOW and np.any(src < 0):
             # SWMM takes a negative inflow from the node whether or not the node holds that water; at a dry node
             # the water taken doesn't exist and the routing balance is off by it (docs/swmm-notes.md)
             raise ValueError(f"{name}: inflow can't be negative")
+        if name == INPUT_RAIN and np.any(src < 0):
+            raise ValueError(f"{name}: rain can't be negative")
         if name == INPUT_INFLOW:
             for i, q in zip(inds, src):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))
                 self._inflow[i] = q
                 self._inflow_set[i] = True
         elif name == INPUT_RAIN:
-            if np.any(src < 0):
-                raise ValueError(f"{name}: rain can't be negative")
             for i, r in zip(inds, src):
                 S.raingage_set_precipitation(int(i), self.units.to_rain_rate(float(r)))
                 self._rain[i] = r

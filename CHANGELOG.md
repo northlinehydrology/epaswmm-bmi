@@ -20,6 +20,10 @@
   and a node's coordinates weren't found.
 - An instance initialized again, on another model, starts from that model's variables. It kept the first model's,
   so a pollutant variable from the first model was offered and failed when read.
+- Indices to `set_value_at_indices` and `get_value_at_indices` are checked whole before any is used, and the error
+  names the variable. Indices that aren't integers are refused (`TypeError`): a boolean mask was read as the
+  indices 0 and 1. Indices outside the grid are refused (`IndexError`): one out of range used to raise swmm-toolkit's
+  bare "Object index out of Bounds" after the indices before it had been set.
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 
