@@ -542,6 +542,14 @@ class SwmmBmi(Bmi):
             return
         n = round(stride)
         if abs(stride - n) > 1e-6:
+            if abs(self._t - round(self._t)) > 1e-6:
+                # swmm_stride counts whole seconds from now, and swmm-toolkit has no call to end a step elsewhere
+                raise ValueError(
+                    f"update_until can't land on {time} s from {self._t} s: SWMM strides whole seconds from now, and "
+                    "update() left the clock off a whole second (a variable routing step, or a fixed one that isn't "
+                    "whole seconds). Times a whole number of seconds from now still work; to land on whole seconds "
+                    "(midnights, say), step with update_until throughout rather than update()"
+                )
             raise ValueError(f"update_until moves in whole seconds; {stride} s from now isn't one")
         if self._track_last_update:
             self._before = self._now()

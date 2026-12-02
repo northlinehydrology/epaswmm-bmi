@@ -137,6 +137,21 @@ def test_bad_times(run):
         m.update()
 
 
+def test_update_until_after_update_off_whole_seconds(run):
+    """A variable step leaves update() off whole seconds. SWMM strides only whole seconds from there, so
+    update_until can't reach a whole second again; the error says why and what does work."""
+    m = run("CMS", variable_step=0.75)
+    for _ in range(3):
+        m.update()
+    t = m.get_current_time()
+    assert t != round(t)
+    with pytest.raises(ValueError, match="update\\(\\) left the clock off a whole second"):
+        m.update_until(m.next_midnight())
+    m.update_until(t + 3600)                    # a whole number of seconds from now
+    assert m.get_current_time() == t + 3600
+    assert _clock(m) == pytest.approx(t + 3600, abs=1.0)
+
+
 def test_without_last_update(tmp_path):
     """last_update=False: no *_last_update volumes, and update() reads nothing from SWMM between steps."""
     from epaswmm_bmi import SwmmBmi

@@ -333,7 +333,9 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   the unit's sum is what left it ([docs/swmm-notes.md](docs/swmm-notes.md)).
 - **Paths up to 259 bytes.** SWMM cuts a longer file path, so the wrapper refuses an `.inp`, report or output path
   past that. A deep `run_dir` is the usual cause.
-- **Integer seconds.** `update_until` needs whole seconds from the current time.
+- **Integer seconds.** `update_until` needs whole seconds from the current time. After `update()` with a variable
+  routing step the clock is off whole seconds, and `update_until` can't reach a midnight again: step by
+  `update_until` throughout when the ledger needs midnights.
 - **Times are seconds since the model's start.** `start_datetime` and `next_midnight()` help with calendar days.
 
 ## Coupling to Basin Ledger

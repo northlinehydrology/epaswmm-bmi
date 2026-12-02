@@ -147,7 +147,12 @@ clock reaches or passes the routing step's end. Routing then interpolates the ru
   without strides: `test_step_by_step_equals_by_day_when_the_step_divides_the_day` checks it bit for bit. With a
   variable step, or a step that doesn't divide the day, the cut steps make it a slightly different run of the same
   model. SWMM's continuity holds either way.
-- **Whole seconds.** `swmm_stride` takes them, so `update_until` does too.
+- **Whole seconds.** `swmm_stride` takes them, so `update_until` does too. They are counted from SWMM's clock, so
+  once `update()` has left the clock off a whole second (a variable routing step, or a fixed one that isn't whole
+  seconds), no stride lands on a whole second again, and swmm-toolkit has no call to end a step anywhere else.
+  `update_until` then refuses a target that isn't a whole number of seconds away and says why
+  (`test_update_until_after_update_off_whole_seconds`). A coupling that needs midnights steps by `update_until`
+  throughout.
 
 ## A bug in SWMM 5.2.4: seepage from FUNCTIONAL and shaped storage units in SI models
 
