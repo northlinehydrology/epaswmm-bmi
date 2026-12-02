@@ -86,6 +86,7 @@ class SwmmBmi(Bmi):
 
     def __init__(self, last_update: bool = True):
         self._open = False
+        self._initialized = False          # stays true after finalize: the model's metadata can still be read
         self._vars: dict[str, _Var] = {}
         self._track_last_update = last_update
 
@@ -99,6 +100,7 @@ class SwmmBmi(Bmi):
                 "a SWMM model is already open in this process; swmm-toolkit holds one model at a time. "
                 "finalize() it first, or run the second model in its own process"
             )
+        self._initialized = False
         cfg_path = Path(config_file)
         if cfg_path.suffix.lower() == ".toml":
             with open(cfg_path, "rb") as f:            # TOML is UTF-8, whatever the platform's default
@@ -148,6 +150,7 @@ class SwmmBmi(Bmi):
                 raise
             raise err from e
         self._open = True
+        self._initialized = True
         _active = self
 
     def _setup(self) -> None:
@@ -566,23 +569,28 @@ class SwmmBmi(Bmi):
 
     def next_midnight(self) -> float:
         """The time (s) of the next calendar midnight, or the run's end if sooner."""
+        self._check_initialized()
         now = self.start_datetime + dt.timedelta(seconds=self._t)
         nxt = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time())
         return min((nxt - self.start_datetime).total_seconds(), self._end)
 
     def get_current_time(self) -> float:
+        self._check_initialized()
         return self._t
 
     def get_start_time(self) -> float:
         return 0.0
 
     def get_end_time(self) -> float:
+        self._check_initialized()
         return self._end
 
     def get_time_step(self) -> float:
+        self._check_initialized()
         return self._route_step
 
     def get_time_units(self) -> str:
+        self._check_initialized()
         return f"s since {self.start_datetime:%Y-%m-%d %H:%M:%S}"
 
     # ---------------------------------------------------------------- finish
@@ -604,6 +612,10 @@ class SwmmBmi(Bmi):
         if not self._open:
             raise RuntimeError("the model isn't open; call initialize() first")
 
+    def _check_initialized(self):
+        if not self._initialized:
+            raise RuntimeError("the model isn't initialized; call initialize() first")
+
     # -------------------------------------------------------------- metadata
     def get_component_name(self) -> str:
         return self._name
@@ -621,6 +633,7 @@ class SwmmBmi(Bmi):
         return len(self._vars)
 
     def _var(self, name: str) -> _Var:
+        self._check_initialized()
         try:
             return self._vars[name]
         except KeyError:
@@ -649,6 +662,7 @@ class SwmmBmi(Bmi):
 
     def object_ids(self, grid: int) -> list[str]:
         """The SWMM names of a grid's points, in order."""
+        self._check_initialized()
         return list(self._ids[grid])
 
     def get_object_index(self, name: str, object_id: str) -> int:
@@ -690,6 +704,7 @@ class SwmmBmi(Bmi):
         return a.astype(np.intp)
 
     def set_value(self, name: str, src: np.ndarray) -> None:
+        self._check_open()
         self.set_value_at_indices(name, np.arange(self.get_grid_size(self.get_var_grid(name))), src)
 
     def set_value_at_indices(self, name: str, inds: np.ndarray, src: np.ndarray) -> None:
@@ -741,17 +756,20 @@ class SwmmBmi(Bmi):
         return 0 if grid == GRID_SYSTEM else 2
 
     def get_grid_size(self, grid: int) -> int:
+        self._check_initialized()
         return self._n[grid]
 
     def get_grid_node_count(self, grid: int) -> int:
-        return self._n[grid]
+        return self.get_grid_size(grid)
 
     def get_grid_x(self, grid: int, x: np.ndarray) -> np.ndarray:
         """Map x in the .inp's own map units ([COORDINATES], [POLYGONS] centroids); NaN where absent."""
+        self._check_initialized()
         x[:] = self._xy[grid][:, 0]
         return x
 
     def get_grid_y(self, grid: int, y: np.ndarray) -> np.ndarray:
+        self._check_initialized()
         y[:] = self._xy[grid][:, 1]
         return y
 

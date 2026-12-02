@@ -373,3 +373,27 @@ def test_dest_must_match_the_variable(run):
     with pytest.raises(ValueError, match="subcatchment__area"):
         m.get_value_at_indices("subcatchment__area", np.empty(3), np.array([0, 1]))
     np.testing.assert_allclose(m.get_value("subcatchment__area", np.empty(3)), [2e4, 3e4, 1.5e4], rtol=1e-6)
+
+
+def test_before_initialize(tmp_path):
+    """Before initialize, calls say so rather than fail on a missing attribute or name no variable."""
+    m = SwmmBmi()
+    calls = [
+        m.get_current_time, m.get_end_time, m.get_time_step, m.get_time_units, m.next_midnight, m.update, m.mark,
+        lambda: m.get_grid_size(GRID_NODE),
+        lambda: m.get_grid_x(GRID_NODE, np.empty(6)),
+        lambda: m.object_ids(GRID_NODE),
+        lambda: m.get_var_units(INPUT_RAIN),
+        lambda: m.set_value(INPUT_RAIN, np.array([1e-6])),
+        lambda: m.set_value_at_indices(INPUT_INFLOW, np.array([0]), np.array([0.01])),
+        lambda: m.get_value(INPUT_RAIN, np.empty(1)),
+    ]
+    for call in calls:
+        with pytest.raises(RuntimeError, match="call initialize"):
+            call()
+    m.finalize()                                 # nothing to do
+    # after finalize, the model's metadata and its last time can still be read
+    m.initialize(str(write_campus(tmp_path, "CMS")))
+    m.update()
+    m.finalize()
+    assert m.get_current_time() == 30.0 and m.get_grid_size(GRID_NODE) == 6
