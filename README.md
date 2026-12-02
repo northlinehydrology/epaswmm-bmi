@@ -24,10 +24,10 @@ With these, a driver that steps several models one day at a time, such as
 [Basin Ledger](https://github.com/northlinehydrology/basinledger), can book SWMM's daily water and loads in a ledger
 that must conserve.
 
-**Status:** 0.1.0, released 2026-11-30 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
+**Status:** 0.2.0, released 2026-12-02 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
-- the suite: 119 tests, run on a three-day test campus written in all six flow units, the same campus in winter
+- the suite: 148 tests, run on a three-day test campus written in all six flow units, the same campus in winter
   (snow, RDII, an LID, a pump under a control rule), and seven public models (EPA's examples and pyswmm's test
   models);
 - CSDMS's BMI conformance tests, on the campus and on each public model;
@@ -327,10 +327,11 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   small a seepage bottom area in an SI model. Use a TABULAR curve, or U.S. units ([docs/swmm-notes.md](docs/swmm-notes.md)).
 - **Different integrations.** Outfall loads are summed as flow times concentration at the end of each step. Volumes
   are summed as trapezoids. A day's load over its volume is close to, not exactly, a flow-weighted mean.
-- **The report starts with the run.** SWMM keeps the statistics several volumes and loads come from only from its
+- **The report starts with the run.** Several volumes and loads come from statistics SWMM keeps only from its
   report's start, so the wrapper moves a later `REPORT_START_DATE` to the run's start, with a warning.
-- **Storage losses with a variable step.** A storage unit's losses and SWMM's system terms can differ by several percent;
-  the unit's sum is what left it ([docs/swmm-notes.md](docs/swmm-notes.md)).
+- **Storage losses with a variable step.** A storage unit's losses and SWMM's system terms can differ by several percent,
+  and which is right isn't settled; a fixed routing step makes them agree ([docs/swmm-notes.md](docs/swmm-notes.md)).
+- **`get_value` fills a float64 array of the variable's size.** Another dtype or size is refused rather than cast.
 - **Paths up to 259 bytes.** SWMM cuts a longer file path, so the wrapper refuses an `.inp`, report or output path
   past that. A deep `run_dir` is the usual cause.
 - **ASCII paths on Windows.** SWMM opens files by the Windows code page, not UTF-8, so a path with a character
