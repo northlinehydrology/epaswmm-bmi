@@ -613,8 +613,8 @@ class SwmmBmi(Bmi):
     def set_value_at_indices(self, name: str, inds: np.ndarray, src: np.ndarray) -> None:
         """Set an input; it holds from the next step until set again.
 
-        ``node_water__external_inflow_volume_flow_rate`` (m3 s-1) is added to
-        any inflow the .inp gives the node. Read back what entered with
+        ``node_water__external_inflow_volume_flow_rate`` (m3 s-1, not negative)
+        is added to any inflow the .inp gives the node. Read back what entered with
         ``drainage_system_water__external_inflow_volume*`` or the node's
         ``node_water__lateral_inflow_volume*``.
         ``rain_gage_water__precipitation_leq-volume_flux`` (m s-1) replaces the
@@ -627,6 +627,10 @@ class SwmmBmi(Bmi):
             raise ValueError(f"{name}: values must be finite")
         if name not in self.get_input_var_names():
             raise KeyError(f"{name!r} isn't an input; inputs are {self.get_input_var_names()}")
+        if name == INPUT_INFLOW and np.any(src < 0):
+            # SWMM takes a negative inflow from the node whether or not the node holds that water; at a dry node
+            # the water taken doesn't exist and the routing balance is off by it (docs/swmm-notes.md)
+            raise ValueError(f"{name}: inflow can't be negative")
         if name == INPUT_INFLOW:
             for i, q in zip(inds, src):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))

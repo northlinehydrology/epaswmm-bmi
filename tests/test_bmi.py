@@ -122,3 +122,20 @@ def test_inp_reader(tmp_path):
     assert c["node"]["J1"] == (10.0, 20.0)
     assert c["subcatchment"]["S1"] == (1.0, 1.0)
     assert c["gage"]["RG1"] == (5.0, 5.0)
+
+
+def test_negative_inflow_is_refused(run):
+    """SWMM takes a negative inflow from a node whether or not the node holds the water, so it would make water."""
+    m = run("CMS", pollutants=False)
+    j = m.get_object_index(INPUT_INFLOW, "J3")
+    with pytest.raises(ValueError, match=INPUT_INFLOW):
+        m.set_value_at_indices(INPUT_INFLOW, np.array([j]), np.array([-0.05]))
+    with pytest.raises(ValueError, match=INPUT_INFLOW):
+        m.set_value(INPUT_INFLOW, np.array([0.01, 0.01, np.nan, 0.01, 0.01, 0.01]))
+    # nothing was set, not even the valid values before the bad one
+    with pytest.raises(ValueError, match=INPUT_INFLOW):
+        m.set_value_at_indices(INPUT_INFLOW, np.array([0, j]), np.array([0.01, -0.01]))
+    np.testing.assert_array_equal(value(m, INPUT_INFLOW), np.zeros(6))
+    m.update_until(4 * 3600)
+    assert value(m, "drainage_system_water__external_inflow_volume")[0] == 0.0
+    assert value(m, "node_water__lateral_inflow_volume")[j] == 0.0

@@ -70,6 +70,11 @@ There is none for a pollutant's units or for map coordinates either; the wrapper
   again, so the run's total is exact (`test_inflow_holds_until_set_again`). A ledger books what SWMM took, read back
   from `drainage_system_water__external_inflow_volume_since_mark`. The half-step difference is water in transit.
 
+- **A negative inflow set at a node** is taken from the node whether or not the node holds that water. At a dry node
+  the water taken doesn't exist. In the test campus, −0.05 m3/s at the dry junction J3 for the first 4 hours gave the
+  node −719 m3 of lateral inflow, the system 0 m3 of external inflow, and a routing balance 460 m3 short (SWMM's
+  error −100%). The wrapper refuses negative inflow (`test_negative_inflow_is_refused`).
+
 ## Per-object totals against the system's
 
 The objects' volumes add up to the system's terms, with these exceptions. Each is SWMM's own bookkeeping, held by

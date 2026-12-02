@@ -5,6 +5,9 @@
 - A report starting after the run (`REPORT_START_DATE`) is moved to the run's start, with a warning. SWMM keeps node,
   outfall and storage statistics only from the report's start, so node lateral inflow and flooding volumes, storage
   losses and outfall loads were missing the days before it.
+- A negative inflow set at a node is refused (`ValueError`, naming the variable), as negative rain already was.
+  SWMM takes it from the node whether or not the node holds that water, so at a dry node it made water: −0.05 m3/s at
+  a dry junction for 4 hours put the routing balance 460 m3 out.
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 

@@ -184,6 +184,8 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
 **Inflow at a node** (`node_water__external_inflow_volume_flow_rate`, m3/s):
 
 - It is added to any inflow the `.inp` gives the node, and holds until set again.
+- It can't be negative. SWMM takes a negative inflow from the node whether or not the node holds that water, so at
+  a dry node it makes water; the wrapper refuses it, as it refuses negative rain.
 - SWMM ramps a change in over one routing step, so a day's volume differs from the rate times the day by half a
   step times the change. The difference comes back when the rate changes again.
 - Book what SWMM took, not what was set.
