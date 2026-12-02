@@ -189,3 +189,25 @@ def test_a_model_swmm_refuses_is_closed_and_its_errors_shown(tmp_path, broken, s
         m.update_until(3600)
     finally:
         m.finalize()
+
+
+def test_a_failed_initialize_closes_swmm(tmp_path):
+    """An error after SWMM has started (here, pollutant names that make the same variable name) closes it."""
+    import re
+
+    text = re.sub(r"\bTP\b", "T-P", re.sub(r"\bTSS\b", "T_P", campus_inp("CMS")))
+    bad = write_campus(tmp_path / "a", "CMS")
+    bad.write_text(text)
+    m = SwmmBmi()
+    with pytest.raises(ValueError, match="collide"):
+        m.initialize(str(bad))
+    assert not m._open
+    with pytest.raises(RuntimeError, match="isn't open"):
+        m.update()
+    other = SwmmBmi()
+    other.initialize(str(write_campus(tmp_path / "b", "CMS")))   # not refused as "already open"
+    try:
+        other.update_until(3600)
+    finally:
+        other.finalize()
+    m.finalize()                                 # nothing to do

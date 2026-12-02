@@ -118,15 +118,29 @@ class SwmmBmi(Bmi):
         except Exception as e:
             S.swmm_close()
             raise self._swmm_error("open", e) from e
+        # anything that fails from here ends and closes SWMM, so the process can open a model again
+        started = False
         try:
             self._report_from_the_start()
             S.swmm_start(True)
-        except Exception as e:
-            S.swmm_close()
-            raise self._swmm_error("start", e) from e
+            started = True
+            self._setup()
+        except BaseException as e:
+            if started:
+                try:
+                    S.swmm_end()
+                except Exception:
+                    pass                                # the first error is the one to report
+            S.swmm_close()                              # SWMM's report is complete once closed
+            err = self._swmm_error("start", e) if isinstance(e, Exception) else e
+            if err is e:
+                raise
+            raise err from e
         self._open = True
         _active = self
 
+    def _setup(self) -> None:
+        inp = self.inp_path
         self.units = Units(FLOW_UNITS[int(S.simulation_get_unit(E.UnitProperty.FLOW_UNIT))])
         self._sections = _inp.read_sections(inp)
         self._read_objects()
@@ -208,7 +222,7 @@ class SwmmBmi(Bmi):
             warnings.warn(
                 f"{self.inp_path.name} has no links, so SWMM keeps no node, outfall or storage statistics: "
                 "node lateral inflow and flooding volumes, storage losses and outfall loads aren't available",
-                stacklevel=3,
+                stacklevel=4,
             )
 
         self.pollutants = ids(E.ObjectType.POLLUT)

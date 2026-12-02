@@ -12,6 +12,9 @@
   the line of the `.inp` at fault, rather than SWMM's error code alone ("ERROR 200: one or more errors in input
   file"). SWMM is closed first: a failed open used to keep the `.inp` and `.rpt` files open for the rest of the
   process.
+- An error in `initialize` after SWMM has started (pollutant names that make the same variable name, units not
+  read) ends and closes SWMM. It used to leave SWMM open, so the process refused every later model as "already
+  open".
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 
