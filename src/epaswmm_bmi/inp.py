@@ -11,10 +11,14 @@ from pathlib import Path
 
 
 def read_sections(path: str | Path) -> dict[str, list[list[str]]]:
-    """Each [SECTION] of an .inp file as lists of tokens, comments dropped."""
+    """Each [SECTION] of an .inp file as lists of tokens, comments dropped.
+
+    Read as UTF-8 with bytes that aren't UTF-8 kept as surrogate escapes, which is how swmm-toolkit hands back
+    object names: a name in a Latin-1 file then reads the same here as from the toolkit.
+    """
     sections: dict[str, list[list[str]]] = {}
     current = None
-    for raw in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw in Path(path).read_text(encoding="utf-8", errors="surrogateescape").splitlines():
         line = raw.split(";", 1)[0].strip()
         if not line:
             continue

@@ -166,6 +166,10 @@ The bug is in `exfil_initState` (`exfil.c`, lines 135 and 147 in both the EPA an
 
 - **One model per process.** swmm-toolkit keeps the model in global memory, so the wrapper refuses a second model
   while one is open. pyswmm has the same limit. Several SWMM sites run in several processes.
+- **Names outside ASCII.** SWMM reads an `.inp` as bytes. swmm-toolkit hands back object names decoded as UTF-8,
+  with any bytes that aren't UTF-8 kept as surrogate escapes: `MES_é` in a Latin-1 file comes back as
+  `'MES_\udce9'`. The wrapper reads the `.inp` the same way, so the names it takes from the file (pollutant units,
+  coordinates) match the toolkit's. To look up such an object, use the name as `object_ids()` gives it.
 - **Rain set through the API.** It switches the gage to API rain (`RAIN_API`) for the rest of the run; the gage's
   own series is no longer read. A value set holds until set again.
 - **macOS after a reinstall.** If Python is killed on import after swmm-toolkit is reinstalled, ad-hoc sign its

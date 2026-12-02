@@ -211,3 +211,31 @@ def test_a_failed_initialize_closes_swmm(tmp_path):
     finally:
         other.finalize()
     m.finalize()                                 # nothing to do
+
+
+@pytest.mark.parametrize("encoding", ["latin-1", "utf-8"])
+def test_names_outside_ascii(tmp_path, encoding):
+    """A pollutant and a node named outside ASCII, in a Latin-1 file and a UTF-8 one.
+
+    swmm-toolkit hands back names from a file that isn't UTF-8 with surrogate escapes; the wrapper reads the .inp
+    the same way, so the pollutant's units and the node's coordinates are found.
+    """
+    import re
+
+    text = re.sub(r"\bJ3\b", "J\u00e9", re.sub(r"\bTSS\b", "MES_\u00e9", campus_inp("CMS")))
+    text += "\n[COORDINATES]\nJ\u00e9 10.0 20.0\n"
+    p = tmp_path / "m.inp"
+    p.write_bytes(text.encode(encoding))
+    m = SwmmBmi()
+    m.initialize(str(p))
+    try:
+        name = "\u00e9".encode(encoding).decode("utf-8", "surrogateescape")
+        assert m.pollutants == ["MES_" + name, "TP"]
+        assert m._conc_units == ["MG/L", "UG/L"]
+        j = m.object_ids(GRID_NODE).index("J" + name)
+        assert m.get_grid_x(GRID_NODE, np.empty(6))[j] == 10.0
+        assert m.get_grid_y(GRID_NODE, np.empty(6))[j] == 20.0
+        m.update_until(86400)
+        assert value(m, "outfall_water_mes__outflow_mass").sum() > 0
+    finally:
+        m.finalize()
