@@ -45,6 +45,9 @@ INPUT_RAIN = "rain_gage_water__precipitation_leq-volume_flux"
 
 _active: "SwmmBmi | None" = None
 
+# SWMM's longest file path (consts.h); swmm_open copies the names into buffers of this length
+MAXFNAME = 259
+
 
 @dataclass
 class _Var:
@@ -107,10 +110,17 @@ class SwmmBmi(Bmi):
             inp = cfg_path.resolve()
             run_dir = inp.parent
             self._write_report = True
-        run_dir.mkdir(parents=True, exist_ok=True)
         self.inp_path = inp
         self.rpt_path = run_dir / (inp.stem + ".rpt")
         self.out_path = run_dir / (inp.stem + ".out")
+        for what, path in (("input file", inp), ("report", self.rpt_path), ("output file", self.out_path)):
+            n = len(str(path).encode("utf-8", "surrogateescape"))
+            if n > MAXFNAME:
+                raise ValueError(
+                    f"SWMM keeps a file's path to {MAXFNAME} bytes (MAXFNAME) and cuts a longer one, so the {what} "
+                    f"would be read or written under another name; {path} is {n}. Use a shorter path or run_dir"
+                )
+        run_dir.mkdir(parents=True, exist_ok=True)
 
         # a failed swmm_open leaves SWMM's .inp and .rpt files open until swmm_close
         try:

@@ -27,6 +27,8 @@
 - Rain gages that name the same `TIMESERIES` are named in a warning at `initialize`. SWMM makes the later one a
   co-gage of the first, so rain set on the first through the API also falls on the later one until it is set
   itself.
+- An `.inp`, report or output path longer than SWMM keeps (259 bytes, `MAXFNAME`) is refused at `initialize`.
+  SWMM cut it, so the output file was written under another name.
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 

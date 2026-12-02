@@ -166,6 +166,9 @@ The bug is in `exfil_initState` (`exfil.c`, lines 135 and 147 in both the EPA an
 
 - **One model per process.** swmm-toolkit keeps the model in global memory, so the wrapper refuses a second model
   while one is open. pyswmm has the same limit. Several SWMM sites run in several processes.
+- **Long paths.** SWMM keeps a file's path to 259 bytes (`MAXFNAME`, `consts.h`) and cuts a longer one. With the
+  output file's path at 260 bytes, SWMM wrote `m.ou` in the same folder rather than `m.out`. The wrapper refuses an
+  input, report or output path past 259 bytes at `initialize` (`test_paths_longer_than_swmm_keeps_are_refused`).
 - **Names outside ASCII.** SWMM reads an `.inp` as bytes. swmm-toolkit hands back object names decoded as UTF-8,
   with any bytes that aren't UTF-8 kept as surrogate escapes: `MES_é` in a Latin-1 file comes back as
   `'MES_\udce9'`. The wrapper reads the `.inp` the same way, so the names it takes from the file (pollutant units,

@@ -331,6 +331,8 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   report's start, so the wrapper moves a later `REPORT_START_DATE` to the run's start, with a warning.
 - **Storage losses with a variable step.** A storage unit's losses and SWMM's system terms can differ by a few percent;
   the unit's sum is what left it ([docs/swmm-notes.md](docs/swmm-notes.md)).
+- **Paths up to 259 bytes.** SWMM cuts a longer file path, so the wrapper refuses an `.inp`, report or output path
+  past that. A deep `run_dir` is the usual cause.
 - **Integer seconds.** `update_until` needs whole seconds from the current time.
 - **Times are seconds since the model's start.** `start_datetime` and `next_midnight()` help with calendar days.
 

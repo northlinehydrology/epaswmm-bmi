@@ -315,3 +315,32 @@ def test_gages_sharing_a_series_are_named(tmp_path):
         np.testing.assert_allclose(depth * 1000.0, [40.0, 40.0, 20.0], rtol=1e-9)   # ROOF, LAWN on RG1; LOT on RG2
     finally:
         m.finalize()
+
+
+@pytest.mark.parametrize("length", [259, 260])
+def test_paths_longer_than_swmm_keeps_are_refused(tmp_path, length):
+    """SWMM keeps 259 bytes of a path (MAXFNAME): at 260 the output file was written elsewhere, under a cut name."""
+    inp = write_campus(tmp_path / "model", "CMS")
+    base = (tmp_path / "runs").resolve()
+    room = length - len(str(base / "campus_cms.out").encode()) - 1
+    run_dir = base / ("r" * room)                 # campus_cms.out in it is `length` bytes
+    cfg = tmp_path / "run.toml"
+    cfg.write_text(f"inp = '{inp}'\nrun_dir = '{run_dir}'\n")
+    m = SwmmBmi()
+    if length > 259:
+        with pytest.raises(ValueError, match="MAXFNAME"):
+            m.initialize(str(cfg))
+        assert not run_dir.exists()               # refused before anything was made
+        return
+    m.initialize(str(cfg))
+    try:
+        assert len(str(m.out_path).encode()) == length
+        m.update_until(3600)
+    finally:
+        m.finalize()
+    assert m.out_path.exists()
+
+
+def test_a_long_inp_path_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="MAXFNAME.*input file"):
+        SwmmBmi().initialize(str(tmp_path.joinpath(*["d" * 50] * 6, "m.inp")))
