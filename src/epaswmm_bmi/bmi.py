@@ -205,8 +205,8 @@ class SwmmBmi(Bmi):
         if list(report) != list(start):
             warnings.warn(
                 f"{Path(self.inp_path).name}: SWMM's report started {dt.datetime(*report)}, after the run's start "
-                f"{dt.datetime(*start)}; it now starts with the run, so SWMM keeps the statistics the node, outfall "
-                "and storage volumes come from from the first step (its report and output file cover the whole run)",
+                f"{dt.datetime(*start)}; it now starts with the run, so SWMM keeps, from the first step, the statistics "
+                "the node, outfall and storage volumes come from (its report and output file cover the whole run)",
                 stacklevel=3,
             )
             S.simulation_set_datetime(E.TimeProperty.REPORT_DATE, *start)
