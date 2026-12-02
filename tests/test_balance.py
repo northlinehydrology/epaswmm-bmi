@@ -150,3 +150,57 @@ def test_daily_volumes_sum_to_the_run(run):
     for n in names:
         total = value(m, n.removesuffix("_since_mark"))
         np.testing.assert_allclose(sums[n], total, rtol=1e-12, atol=1e-9, err_msg=n)
+
+
+@pytest.mark.parametrize("units", ("CMS", "CFS"))
+def test_rates_integrate_to_the_volumes(tmp_path, units):
+    """A subcatchment's infiltration, evaporation and rain rate, times its area and the step, sum to its volume.
+
+    With the runoff steps (WET_STEP, DRY_STEP) equal to the 30 s routing step, each update() is one runoff step,
+    and SWMM holds the rates over it.
+    """
+    from epaswmm_bmi import SwmmBmi
+    from models import campus_inp
+
+    text = campus_inp(units).replace("WET_STEP             00:01:00", "WET_STEP             00:00:30")
+    text = text.replace("DRY_STEP             00:15:00", "DRY_STEP             00:00:30")
+    p = tmp_path / "m.inp"
+    p.write_text(text)
+    m = SwmmBmi()
+    m.initialize(str(p))
+    try:
+        terms = ("infiltration", "evaporation", "precipitation")
+        rates = {"infiltration": "infiltration_volume_flux", "evaporation": "evaporation_volume_flux",
+                 "precipitation": "precipitation_leq-volume_flux"}
+        summed = {k: np.zeros(3) for k in terms}
+        area = value(m, "subcatchment__area")
+        while m.get_current_time() < 12 * 3600:   # the first storm and the dry hours around it
+            m.update()
+            for k in terms:
+                summed[k] += value(m, f"subcatchment_water__{rates[k]}") * area * 30.0
+        for k in terms:
+            vol = value(m, f"subcatchment_water__{k}_volume")
+            assert vol.sum() > 0, k                 # the roof, all impervious, takes in none
+            np.testing.assert_allclose(summed[k], vol, rtol=1e-12, err_msg=k)
+    finally:
+        m.finalize()
+
+
+@pytest.mark.parametrize("variable_step", [0.0, 0.75])
+def test_storage_losses_against_the_system(run, variable_step):
+    """A storage unit's losses against the system's terms (docs/swmm-notes.md).
+
+    The unit's are the volumes each step took, summed; the system's are trapezoids of the rates across steps.
+    With a fixed step they are the same. With a variable step they aren't, and the gap is pinned here so a change
+    in SWMM or the wrapper shows: in this campus the pond's seepage is 7.4% under the system's term (held to half
+    a percentage point), its evaporation 0.013% under (held to 0.05%).
+    """
+    m = run("CMS", variable_step=variable_step)
+    r = _run_to_end(m)["drainage_system"]
+    exfil = value(m, "storage_water__exfiltration_volume").sum() / r["exfiltration"] - 1.0
+    evap = value(m, "storage_water__evaporation_volume").sum() / r["evaporation"] - 1.0
+    if variable_step == 0.0:
+        assert abs(exfil) < 1e-12 and abs(evap) < 1e-12
+    else:
+        assert exfil == pytest.approx(-0.0739, abs=0.005)
+        assert evap == pytest.approx(-0.000135, abs=0.0005)

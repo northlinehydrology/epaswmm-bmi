@@ -390,8 +390,8 @@ Two more sets of models, so the tests aren't only on a model written for them:
 
 | File | Checks |
 |---|---|
-| `test_balance.py` | The run's balance against SWMM's continuity report, in all six flow units. The residual reproduces SWMM's error. Objects sum to system totals. Six-unit agreement. Daily volumes sum to the run's |
-| `test_units.py` | Each conversion. A set inflow and set rain are the same water in all six units |
+| `test_balance.py` | The run's balance against SWMM's continuity report, in all six flow units. The residual reproduces SWMM's error. Objects sum to system totals. Six-unit agreement. Daily volumes sum to the run's. Rates times area and step sum to the volumes. Storage losses against the system's terms, with a fixed and a variable step |
+| `test_units.py` | Each conversion. A set inflow and set rain are the same water in all six units. Set rain is the same depth on INTENSITY, VOLUME and CUMULATIVE gages |
 | `test_stepping.py` | Midnight landings with a 37 s step and with a variable step. Step-by-step equals day-by-day. Drainage volumes split exactly at midnight. The runoff clock. Bad times |
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
 | `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |

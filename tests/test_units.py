@@ -106,3 +106,25 @@ def test_set_rain_is_the_same_water_in_every_unit(run):
         assert v == pytest.approx(0.02 * area, rel=1e-9), u
         # areas differ by SWMM's rounded acre (2.2956e-5 ft2 per acre is 3.7e-5 off)
         assert area == pytest.approx(65000.0, rel=4e-5), u
+
+
+@pytest.mark.parametrize("gage_type", ["INTENSITY", "VOLUME", "CUMULATIVE"])
+@pytest.mark.parametrize("units", ["CMS", "CFS"])
+def test_set_rain_is_the_same_on_every_gage_type(tmp_path, gage_type, units):
+    """Rain set through the API is a rate whatever the gage's own format: 10 mm/h for 2 h is 20 mm on each."""
+    from epaswmm_bmi import SwmmBmi
+    from models import campus_inp
+
+    p = tmp_path / "m.inp"
+    p.write_text(campus_inp(units, rain_api=True).replace("RG1 INTENSITY 0:15", f"RG1 {gage_type} 0:15"))
+    m = SwmmBmi()
+    m.initialize(str(p))
+    try:
+        m.set_value(INPUT_RAIN, np.array([10.0 / 1000.0 / 3600.0]))
+        m.update_until(7200)
+        m.set_value(INPUT_RAIN, np.array([0.0]))
+        m.update_until(86400)
+        depth = value(m, "subcatchment_water__precipitation_volume") / value(m, "subcatchment__area")
+        np.testing.assert_allclose(depth, 0.020, rtol=1e-9)
+    finally:
+        m.finalize()
