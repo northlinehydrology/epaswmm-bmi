@@ -112,13 +112,18 @@ class SwmmBmi(Bmi):
         self.rpt_path = run_dir / (inp.stem + ".rpt")
         self.out_path = run_dir / (inp.stem + ".out")
 
-        S.swmm_open(str(inp), str(self.rpt_path), str(self.out_path))
+        # a failed swmm_open leaves SWMM's .inp and .rpt files open until swmm_close
+        try:
+            S.swmm_open(str(inp), str(self.rpt_path), str(self.out_path))
+        except Exception as e:
+            S.swmm_close()
+            raise self._swmm_error("open", e) from e
         try:
             self._report_from_the_start()
             S.swmm_start(True)
-        except Exception:
+        except Exception as e:
             S.swmm_close()
-            raise
+            raise self._swmm_error("start", e) from e
         self._open = True
         _active = self
 
@@ -140,6 +145,28 @@ class SwmmBmi(Bmi):
         self._start_snap = self._snapshot()
         self._mark_snap = self._start_snap
         self._before = self._start_snap
+
+    def _swmm_error(self, what: str, err: Exception) -> Exception:
+        """swmm-toolkit raises a bare Exception with SWMM's error code ("ERROR 200: one or more errors in input
+        file"). SWMM writes the errors themselves, with the line of the .inp at fault, to its report; they are added
+        to the message. Other exceptions pass through as they are."""
+        if type(err) is not Exception:
+            return err
+        found: list[str] = []
+        try:
+            lines = self.rpt_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for i, line in enumerate(lines):
+            if line.strip().startswith("ERROR"):
+                found.append(line.strip())
+                nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+                if nxt and not nxt.startswith("ERROR"):
+                    found.append("    " + nxt)               # the .inp line SWMM quotes
+        msg = f"SWMM couldn't {what} {self.inp_path}: {str(err).strip()}"
+        if found:
+            msg += f"\nfrom its report, {self.rpt_path}:\n" + "\n".join(found)
+        return RuntimeError(msg)
 
     def _report_from_the_start(self) -> None:
         """SWMM keeps node, outfall and storage statistics only from its report's start (stats.c,

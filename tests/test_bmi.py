@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
+
 import numpy as np
 import pytest
 
@@ -10,7 +14,7 @@ from epaswmm_bmi import inp as inpmod
 from epaswmm_bmi.bmi import GRID_GAGE, GRID_NODE, GRID_OUTFALL, GRID_STORAGE, GRID_SUBCATCH, GRID_SYSTEM
 
 from conftest import value
-from models import write_campus
+from models import campus_inp, write_campus
 
 
 def test_every_variable_reads(run):
@@ -139,3 +143,49 @@ def test_negative_inflow_is_refused(run):
     m.update_until(4 * 3600)
     assert value(m, "drainage_system_water__external_inflow_volume")[0] == 0.0
     assert value(m, "node_water__lateral_inflow_volume")[j] == 0.0
+
+
+def _open_files() -> set[str] | None:
+    """The files this process holds open, where the platform can say (Linux, macOS); None elsewhere."""
+    if os.path.isdir("/proc/self/fd"):
+        out = set()
+        for fd in os.listdir("/proc/self/fd"):
+            try:
+                out.add(os.path.realpath(os.readlink(f"/proc/self/fd/{fd}")))
+            except OSError:
+                pass
+        return out
+    if shutil.which("lsof"):
+        r = subprocess.run(["lsof", "-Fn", "-p", str(os.getpid())], capture_output=True, text=True)
+        return {os.path.realpath(line[1:]) for line in r.stdout.splitlines() if line.startswith("n/")}
+    return None
+
+
+@pytest.mark.parametrize(
+    "broken, says",
+    [
+        (("C4 J3  OUT1", "C4 J3  NOPE"), ["ERROR 209: undefined object NOPE", "C4 J3  NOPE"]),
+        (("REPORT_START_DATE    06/01/2026", "REPORT_START_DATE    07/01/2026"), ["ERROR 193"]),
+    ],
+    ids=["undefined-node", "report-after-end"],
+)
+def test_a_model_swmm_refuses_is_closed_and_its_errors_shown(tmp_path, broken, says):
+    """SWMM's errors from its report are in the message, its files are let go, and the next model opens."""
+    p = tmp_path / "broken" / "m.inp"
+    p.parent.mkdir()
+    p.write_text(campus_inp("CMS").replace(*broken))
+    with pytest.raises(RuntimeError) as e:
+        SwmmBmi().initialize(str(p))
+    for text in says:
+        assert text in str(e.value)
+    held = _open_files()
+    if held is not None:
+        assert not {str(f.resolve()) for f in p.parent.iterdir()} & held
+    for f in p.parent.iterdir():
+        f.unlink()                               # on Windows, fails while SWMM holds the file
+    m = SwmmBmi()
+    m.initialize(str(write_campus(tmp_path / "good", "CMS")))
+    try:
+        m.update_until(3600)
+    finally:
+        m.finalize()

@@ -8,6 +8,10 @@
 - A negative inflow set at a node is refused (`ValueError`, naming the variable), as negative rain already was.
   SWMM takes it from the node whether or not the node holds that water, so at a dry node it made water: −0.05 m3/s at
   a dry junction for 4 hours put the routing balance 460 m3 out.
+- A model SWMM can't open or start raises a `RuntimeError` that carries the errors SWMM wrote to its report, with
+  the line of the `.inp` at fault, rather than SWMM's error code alone ("ERROR 200: one or more errors in input
+  file"). SWMM is closed first: a failed open used to keep the `.inp` and `.rpt` files open for the rest of the
+  process.
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 
