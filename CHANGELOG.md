@@ -34,6 +34,8 @@
   to end a step elsewhere, so it can't be made to land there.
 - A TOML config is read as UTF-8, as TOML is. It was read in the platform's encoding, which on Windows is
   usually cp1252, so a path outside ASCII came out wrong.
+- `get_value` and `get_value_at_indices` refuse a `dest` that isn't float64 (an integer one truncated the values)
+  or doesn't hold exactly the values asked for (one value was spread over a larger `dest`).
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 

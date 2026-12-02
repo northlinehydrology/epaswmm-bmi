@@ -666,16 +666,14 @@ class SwmmBmi(Bmi):
         return now - base[var.cumulative]
 
     def get_value(self, name: str, dest: np.ndarray) -> np.ndarray:
-        dest[:] = self._values(name)
-        return dest
+        return _fill(name, dest, self._values(name))
 
     def get_value_ptr(self, name: str) -> np.ndarray:
         raise NotImplementedError("SWMM's values aren't held in Python arrays; use get_value")
 
     def get_value_at_indices(self, name: str, dest: np.ndarray, inds: np.ndarray) -> np.ndarray:
         self._check_open()
-        dest[:] = self._values(name)[self._indices(name, inds)]
-        return dest
+        return _fill(name, dest, self._values(name)[self._indices(name, inds)])
 
     def _indices(self, name: str, inds) -> np.ndarray:
         """A variable's indices, checked whole before any is used: integers, each a point of its grid."""
@@ -786,6 +784,18 @@ class SwmmBmi(Bmi):
 
     def get_grid_nodes_per_face(self, grid, nodes_per_face):
         raise NotImplementedError("points have no faces")
+
+
+def _fill(name: str, dest: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Copy a variable's values into ``dest``, which must be float64 and hold exactly as many: an integer dest
+    would truncate them, and numpy would spread one value over a larger dest."""
+    if not isinstance(dest, np.ndarray) or dest.dtype != np.float64:
+        kind = dest.dtype if isinstance(dest, np.ndarray) else type(dest).__name__
+        raise TypeError(f"{name}: dest must be a float64 array, the variable's type, not {kind}")
+    if dest.size != values.size:
+        raise ValueError(f"{name}: dest holds {dest.size} values; there are {values.size}")
+    dest[...] = values.reshape(dest.shape)
+    return dest
 
 
 # SWMM's routing totals (attribute, variable name)

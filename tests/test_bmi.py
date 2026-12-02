@@ -357,3 +357,19 @@ def test_paths_longer_than_swmm_keeps_are_refused(tmp_path, length):
 def test_a_long_inp_path_is_refused(tmp_path):
     with pytest.raises(ValueError, match="MAXFNAME.*input file"):
         SwmmBmi().initialize(str(tmp_path.joinpath(*["d" * 50] * 6, "m.inp")))
+
+
+def test_dest_must_match_the_variable(run):
+    """An integer dest truncated the values; a dest of the wrong size had one value spread over it."""
+    m = run("CMS")
+    with pytest.raises(TypeError, match="subcatchment__area"):
+        m.get_value("subcatchment__area", np.empty(3, dtype=int))
+    with pytest.raises(TypeError, match="subcatchment__area"):
+        m.get_value("subcatchment__area", np.empty(3, dtype=np.float32))
+    with pytest.raises(ValueError, match="drainage_system_water__stored_volume"):
+        m.get_value("drainage_system_water__stored_volume", np.empty(5))
+    with pytest.raises(ValueError, match="subcatchment__area"):
+        m.get_value("subcatchment__area", np.empty(4))
+    with pytest.raises(ValueError, match="subcatchment__area"):
+        m.get_value_at_indices("subcatchment__area", np.empty(3), np.array([0, 1]))
+    np.testing.assert_allclose(m.get_value("subcatchment__area", np.empty(3)), [2e4, 3e4, 1.5e4], rtol=1e-6)
