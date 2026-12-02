@@ -166,3 +166,39 @@ def test_without_last_update(tmp_path):
         assert snaps == 1
     finally:
         m.finalize()
+
+
+def test_report_start_moved_to_the_start(tmp_path):
+    """A report starting a day late would leave the first day out of SWMM's node and outfall statistics."""
+    import warnings as W
+
+    from epaswmm_bmi import SwmmBmi
+    from models import campus_inp
+
+    full = SwmmBmi()
+    full.initialize(str(_write(tmp_path / "a", campus_inp("CMS"))))
+    try:
+        full.update_until(DAY)
+        want = value(full, "node_water__flooding_volume").sum(), value(full, "outfall_water_tss__outflow_mass").sum()
+    finally:
+        full.finalize()
+    late = campus_inp("CMS").replace("REPORT_START_DATE    06/01/2026", "REPORT_START_DATE    06/02/2026")
+    m = SwmmBmi()
+    with W.catch_warnings(record=True) as caught:
+        W.simplefilter("always")
+        m.initialize(str(_write(tmp_path / "b", late)))
+    try:
+        assert any("report started" in str(w.message) for w in caught)
+        m.update_until(DAY)
+        got = value(m, "node_water__flooding_volume").sum(), value(m, "outfall_water_tss__outflow_mass").sum()
+        assert want[0] > 0 and want[1] > 0
+        assert got == pytest.approx(want, rel=1e-12)
+    finally:
+        m.finalize()
+
+
+def _write(folder, text):
+    folder.mkdir(parents=True, exist_ok=True)
+    p = folder / "m.inp"
+    p.write_text(text)
+    return p

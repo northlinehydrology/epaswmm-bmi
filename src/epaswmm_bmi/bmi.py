@@ -114,6 +114,7 @@ class SwmmBmi(Bmi):
 
         S.swmm_open(str(inp), str(self.rpt_path), str(self.out_path))
         try:
+            self._report_from_the_start()
             S.swmm_start(True)
         except Exception:
             S.swmm_close()
@@ -139,6 +140,21 @@ class SwmmBmi(Bmi):
         self._start_snap = self._snapshot()
         self._mark_snap = self._start_snap
         self._before = self._start_snap
+
+    def _report_from_the_start(self) -> None:
+        """SWMM keeps node, outfall and storage statistics only from its report's start (stats.c,
+        stats_updateFlowStats). The volumes and loads built on them (node lateral inflow and flooding, storage
+        losses, outfall loads) would leave out the days before it, so the report is moved to the start."""
+        start = S.simulation_get_datetime(E.TimeProperty.START_DATE)
+        report = S.simulation_get_datetime(E.TimeProperty.REPORT_DATE)
+        if list(report) != list(start):
+            warnings.warn(
+                f"{Path(self.inp_path).name}: SWMM's report started {dt.datetime(*report)}, after the run's start "
+                f"{dt.datetime(*start)}; it now starts with the run, so SWMM keeps the statistics the node, outfall "
+                "and storage volumes come from from the first step (its report and output file cover the whole run)",
+                stacklevel=3,
+            )
+            S.simulation_set_datetime(E.TimeProperty.REPORT_DATE, *start)
 
     def _read_objects(self) -> None:
         def ids(t):

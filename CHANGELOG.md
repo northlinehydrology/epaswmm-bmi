@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- A report starting after the run (`REPORT_START_DATE`) is moved to the run's start, with a warning. SWMM keeps node,
+  outfall and storage statistics only from the report's start, so node lateral inflow and flooding volumes, storage
+  losses and outfall loads were missing the days before it.
+- Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
+  the unit's sum is what left it.
+
 ## 0.1.0 (2026-11-30)
 
 First version.
