@@ -92,8 +92,10 @@ The objects' volumes add up to the system's terms, with these exceptions. Each i
   Basin Ledger's synthetic campus, a pond draining its starting water had 59.2 m3 of seepage by its own steps and
   61.2 m3 in the system's term, 3.3% apart. In the test campus with `VARIABLE_STEP 0.75`, the pond's seepage was
   69.8 m3 by its own steps and 75.4 m3 in the system's term, 7.4% apart, and its evaporation 0.013% apart
-  (`test_storage_losses_against_the_system` holds both gaps, and exact agreement with a fixed step). The unit's sum
-  is what left the pond, so a ledger books that, and the difference is SWMM's own integration error.
+  (`test_storage_losses_against_the_system` holds both gaps, and exact agreement with a fixed step). Which of the
+  two is the water that left isn't settled: over that run the system's routing balance is off 1.2 m3 with its own
+  terms and 4.3 m3 with the unit's sums in their place. The wrapper reports the unit's sums. Where a pond's losses
+  matter, a fixed routing step makes the two agree.
 - **Outflow.** The outfalls' volumes sum to no more than the system's outflow. SWMM also counts water leaving at a
   node with nowhere to send it.
 

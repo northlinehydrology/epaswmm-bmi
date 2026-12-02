@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-02)
+
+It refuses some calls 0.1.0 accepted: a negative inflow, a `get_value` array that isn't float64 of the
+variable's size, and, on Windows, a path outside ASCII.
 
 - A report starting after the run (`REPORT_START_DATE`) is moved to the run's start, with a warning. SWMM keeps node,
   outfall and storage statistics only from the report's start, so node lateral inflow and flooding volumes, storage
