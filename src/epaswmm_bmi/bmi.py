@@ -225,6 +225,15 @@ class SwmmBmi(Bmi):
                 stacklevel=4,
             )
 
+        for first, others, series in _inp.shared_rain_series(self._sections):
+            warnings.warn(
+                f"{self.inp_path.name}: rain gages {', '.join([first, *others])} read the same time series "
+                f"{series}. SWMM reads it once, for {first}, and {', '.join(others)} take {first}'s rain, so rain set "
+                f"on {first} through the API falls on {', '.join(others)} too, until each is set itself. Give each "
+                "gage its own series to set them apart",
+                stacklevel=4,
+            )
+
         self.pollutants = ids(E.ObjectType.POLLUT)
         units = _inp.pollutant_units(self._sections)
         self._conc_units = []

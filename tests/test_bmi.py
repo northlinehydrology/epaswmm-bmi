@@ -285,3 +285,33 @@ def test_indices_are_checked_before_anything_is_set(run):
     m.set_value_at_indices(INPUT_INFLOW, [], [])                  # nothing to set
     m.set_value_at_indices(INPUT_INFLOW, [5], 0.01)              # a list of ints, one value for them all
     assert value(m, INPUT_INFLOW)[5] == 0.01
+
+
+def test_gages_sharing_a_series_are_named(tmp_path):
+    """SWMM makes a gage that reads another's series its co-gage: rain set on the first falls on both."""
+    import warnings
+
+    text = campus_inp("CMS", rain_api=True).replace(
+        "RG1 INTENSITY 0:15 1.0 TIMESERIES TS1",
+        "RG1 INTENSITY 0:15 1.0 TIMESERIES TS1\nRG2 INTENSITY 0:15 1.0 TIMESERIES ts1",   # SWMM ignores case
+    ).replace("LOT  RG1 ST1", "LOT  RG2 ST1")
+    p = tmp_path / "m.inp"
+    p.write_text(text)
+    m = SwmmBmi()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        m.initialize(str(p))
+    try:
+        said = [str(w.message) for w in caught if "same time series" in str(w.message)]
+        assert len(said) == 1 and "RG1, RG2" in said[0] and "TS1" in said[0]
+        r = 10.0 / 1000.0 / 3600.0               # 10 mm/h
+        m.set_value_at_indices(INPUT_RAIN, [0], [r])
+        m.update_until(7200)                     # RG1 set: the rain falls on RG2's subcatchment too
+        m.set_value(INPUT_RAIN, np.array([r, 0.0]))
+        m.update_until(4 * 3600)                 # RG2 set itself: its own rain from then on
+        m.set_value(INPUT_RAIN, np.zeros(2))
+        m.update_until(86400)
+        depth = value(m, "subcatchment_water__precipitation_volume") / value(m, "subcatchment__area")
+        np.testing.assert_allclose(depth * 1000.0, [40.0, 40.0, 20.0], rtol=1e-9)   # ROOF, LAWN on RG1; LOT on RG2
+    finally:
+        m.finalize()

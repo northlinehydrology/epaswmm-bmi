@@ -57,6 +57,22 @@ def pollutant_units(sections: dict[str, list[list[str]]]) -> dict[str, str]:
     return out
 
 
+def shared_rain_series(sections: dict[str, list[list[str]]]) -> list[tuple[str, list[str], str]]:
+    """Rain gages that read the same time series, as (first gage, later gages, series).
+
+    SWMM makes each later gage a co-gage of the first (gage.c, gage_validate): the series is read once, for the
+    first, and the others take its rain. Names are matched without case, as SWMM matches them.
+    """
+    groups: dict[str, list[str]] = {}
+    series: dict[str, str] = {}
+    for tok in sections.get("RAINGAGES", []):
+        if len(tok) >= 6 and tok[4].upper() == "TIMESERIES":
+            key = tok[5].upper()
+            groups.setdefault(key, []).append(tok[0])
+            series.setdefault(key, tok[5])
+    return [(g[0], g[1:], series[k]) for k, g in groups.items() if len(g) > 1]
+
+
 def coordinates(sections: dict[str, list[list[str]]]) -> dict[str, dict[str, tuple[float, float]]]:
     """Map coordinates in the model's own map units.
 

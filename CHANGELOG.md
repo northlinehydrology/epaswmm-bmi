@@ -24,6 +24,9 @@
   names the variable. Indices that aren't integers are refused (`TypeError`): a boolean mask was read as the
   indices 0 and 1. Indices outside the grid are refused (`IndexError`): one out of range used to raise swmm-toolkit's
   bare "Object index out of Bounds" after the indices before it had been set.
+- Rain gages that name the same `TIMESERIES` are named in a warning at `initialize`. SWMM makes the later one a
+  co-gage of the first, so rain set on the first through the API also falls on the later one until it is set
+  itself.
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 

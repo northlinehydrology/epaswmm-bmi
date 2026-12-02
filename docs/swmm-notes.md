@@ -172,6 +172,11 @@ The bug is in `exfil_initState` (`exfil.c`, lines 135 and 147 in both the EPA an
   coordinates) match the toolkit's. To look up such an object, use the name as `object_ids()` gives it.
 - **Rain set through the API.** It switches the gage to API rain (`RAIN_API`) for the rest of the run; the gage's
   own series is no longer read. A value set holds until set again.
+- **Gages that share a time series.** SWMM makes a gage that names the same `TIMESERIES` as an earlier gage its
+  co-gage (`gage.c`, `gage_validate`; names match without case): the series is read once, for the first gage, and
+  the later one takes the first's rain. That holds for rain set through the API too: rain set on the first gage
+  falls on both, until the later gage is set itself (`test_gages_sharing_a_series_are_named`). swmm-toolkit can't
+  undo it, so the wrapper warns at `initialize`, naming the gages. Giving each gage its own series sets them apart.
 - **macOS after a reinstall.** If Python is killed on import after swmm-toolkit is reinstalled, ad-hoc sign its
   bundled libraries:
 

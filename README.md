@@ -193,6 +193,8 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
 **Rain at a gage** (`rain_gage_water__precipitation_leq-volume_flux`, m/s):
 
 - It replaces the gage's own series from then on, and holds until set again.
+- Two gages that name the same `TIMESERIES` are one gage to SWMM: rain set on the first also falls on the second,
+  until the second is set itself. The wrapper warns at `initialize`, naming them. Give each gage its own series.
 
 ### Same model, any units
 
