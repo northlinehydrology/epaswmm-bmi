@@ -258,7 +258,7 @@ class SwmmBmi(Bmi):
     # ---------------------------------------------------------- the variables
     def _define_vars(self) -> None:
         u = self.units
-        v = self._vars
+        v = self._vars = {}                 # an instance initialized again starts from no variables
         nsub, nnode, ngage, nlink = (self._n[g] for g in (GRID_SUBCATCH, GRID_NODE, GRID_GAGE, GRID_LINK))
 
         def sub(result, conv):

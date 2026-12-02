@@ -239,3 +239,23 @@ def test_names_outside_ascii(tmp_path, encoding):
         assert value(m, "outfall_water_mes__outflow_mass").sum() > 0
     finally:
         m.finalize()
+
+
+def test_initialize_again_on_another_model(tmp_path):
+    """One instance, initialized again on a model without pollutants, offers only that model's variables."""
+    fresh = SwmmBmi()
+    fresh.initialize(str(write_campus(tmp_path / "b", "CMS", pollutants=False)))
+    want = fresh.get_output_var_names()
+    fresh.finalize()
+    m = SwmmBmi()
+    m.initialize(str(write_campus(tmp_path / "a", "CMS")))
+    assert "outfall_water_tss__outflow_mass" in m.get_output_var_names()
+    m.finalize()
+    m.initialize(str(write_campus(tmp_path / "b", "CMS", pollutants=False)))
+    try:
+        assert m.get_output_var_names() == want
+        m.update_until(3600)
+        for n in m.get_output_var_names():
+            assert np.all(np.isfinite(value(m, n))), n
+    finally:
+        m.finalize()

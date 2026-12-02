@@ -18,6 +18,8 @@
 - The `.inp` is read with bytes that aren't UTF-8 kept as surrogate escapes, as swmm-toolkit returns object
   names. A pollutant named outside ASCII in a Latin-1 file failed to initialize ("concentration units not read"),
   and a node's coordinates weren't found.
+- An instance initialized again, on another model, starts from that model's variables. It kept the first model's,
+  so a pollutant variable from the first model was offered and failed when read.
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 
