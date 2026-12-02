@@ -11,10 +11,14 @@ from pathlib import Path
 
 
 def read_sections(path: str | Path) -> dict[str, list[list[str]]]:
-    """Each [SECTION] of an .inp file as lists of tokens, comments dropped."""
+    """Each [SECTION] of an .inp file as lists of tokens, comments dropped.
+
+    Read as UTF-8 with bytes that aren't UTF-8 kept as surrogate escapes, which is how swmm-toolkit hands back
+    object names: a name in a Latin-1 file then reads the same here as from the toolkit.
+    """
     sections: dict[str, list[list[str]]] = {}
     current = None
-    for raw in Path(path).read_text(encoding="utf-8", errors="replace").splitlines():
+    for raw in Path(path).read_text(encoding="utf-8", errors="surrogateescape").splitlines():
         line = raw.split(";", 1)[0].strip()
         if not line:
             continue
@@ -51,6 +55,22 @@ def pollutant_units(sections: dict[str, list[list[str]]]) -> dict[str, str]:
         if len(tok) >= 2:
             out[tok[0]] = tok[1].upper()
     return out
+
+
+def shared_rain_series(sections: dict[str, list[list[str]]]) -> list[tuple[str, list[str], str]]:
+    """Rain gages that read the same time series, as (first gage, later gages, series).
+
+    SWMM makes each later gage a co-gage of the first (gage.c, gage_validate): the series is read once, for the
+    first, and the others take its rain. Names are matched without case, as SWMM matches them.
+    """
+    groups: dict[str, list[str]] = {}
+    series: dict[str, str] = {}
+    for tok in sections.get("RAINGAGES", []):
+        if len(tok) >= 6 and tok[4].upper() == "TIMESERIES":
+            key = tok[5].upper()
+            groups.setdefault(key, []).append(tok[0])
+            series.setdefault(key, tok[5])
+    return [(g[0], g[1:], series[k]) for k, g in groups.items() if len(g) > 1]
 
 
 def coordinates(sections: dict[str, list[list[str]]]) -> dict[str, dict[str, tuple[float, float]]]:

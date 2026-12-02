@@ -184,6 +184,8 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
 **Inflow at a node** (`node_water__external_inflow_volume_flow_rate`, m3/s):
 
 - It is added to any inflow the `.inp` gives the node, and holds until set again.
+- It can't be negative. SWMM takes a negative inflow from the node whether or not the node holds that water, so at
+  a dry node it makes water; the wrapper refuses it, as it refuses negative rain.
 - SWMM ramps a change in over one routing step, so a day's volume differs from the rate times the day by half a
   step times the change. The difference comes back when the rate changes again.
 - Book what SWMM took, not what was set.
@@ -191,6 +193,8 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
 **Rain at a gage** (`rain_gage_water__precipitation_leq-volume_flux`, m/s):
 
 - It replaces the gage's own series from then on, and holds until set again.
+- Two gages that name the same `TIMESERIES` are one gage to SWMM: rain set on the first also falls on the second,
+  until the second is set itself. The wrapper warns at `initialize`, naming them. Give each gage its own series.
 
 ### Same model, any units
 
@@ -325,9 +329,15 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   are summed as trapezoids. A day's load over its volume is close to, not exactly, a flow-weighted mean.
 - **The report starts with the run.** SWMM keeps the statistics several volumes and loads come from only from its
   report's start, so the wrapper moves a later `REPORT_START_DATE` to the run's start, with a warning.
-- **Storage losses with a variable step.** A storage unit's losses and SWMM's system terms can differ by a few percent;
+- **Storage losses with a variable step.** A storage unit's losses and SWMM's system terms can differ by several percent;
   the unit's sum is what left it ([docs/swmm-notes.md](docs/swmm-notes.md)).
-- **Integer seconds.** `update_until` needs whole seconds from the current time.
+- **Paths up to 259 bytes.** SWMM cuts a longer file path, so the wrapper refuses an `.inp`, report or output path
+  past that. A deep `run_dir` is the usual cause.
+- **ASCII paths on Windows.** SWMM opens files by the Windows code page, not UTF-8, so a path with a character
+  outside ASCII (`Bärenbach`, `été`) is refused there unless Windows' UTF-8 code page is on. Other systems take any name.
+- **Integer seconds.** `update_until` needs whole seconds from the current time. After `update()` with a variable
+  routing step the clock is off whole seconds, and `update_until` can't reach a midnight again: step by
+  `update_until` throughout when the ledger needs midnights.
 - **Times are seconds since the model's start.** `start_datetime` and `next_midnight()` help with calendar days.
 
 ## Coupling to Basin Ledger
@@ -382,12 +392,12 @@ Two more sets of models, so the tests aren't only on a model written for them:
 
 | File | Checks |
 |---|---|
-| `test_balance.py` | The run's balance against SWMM's continuity report, in all six flow units. The residual reproduces SWMM's error. Objects sum to system totals. Six-unit agreement. Daily volumes sum to the run's |
-| `test_units.py` | Each conversion. A set inflow and set rain are the same water in all six units |
+| `test_balance.py` | The run's balance against SWMM's continuity report, in all six flow units. The residual reproduces SWMM's error. Objects sum to system totals. Six-unit agreement. Daily volumes sum to the run's. Rates times area and step sum to the volumes. Storage losses against the system's terms, with a fixed and a variable step |
+| `test_units.py` | Each conversion. A set inflow and set rain are the same water in all six units. Set rain is the same depth on INTENSITY, VOLUME and CUMULATIVE gages |
 | `test_stepping.py` | Midnight landings with a 37 s step and with a variable step. Step-by-step equals day-by-day. Drainage volumes split exactly at midnight. The runoff clock. Bad times |
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
 | `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
-| `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold |
+| `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold. Inputs and indices checked before anything is set. A model SWMM refuses, or a failed `initialize`, leaves SWMM closed. Names outside ASCII, gages sharing a series, long paths, calls before `initialize` |
 | `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
 
 ## Prior work

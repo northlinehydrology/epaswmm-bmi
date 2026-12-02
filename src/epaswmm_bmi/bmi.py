@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import sys
 import tomllib
 import warnings
 from dataclasses import dataclass
@@ -44,6 +45,20 @@ INPUT_INFLOW = "node_water__external_inflow_volume_flow_rate"
 INPUT_RAIN = "rain_gage_water__precipitation_leq-volume_flux"
 
 _active: "SwmmBmi | None" = None
+
+# SWMM's longest file path (consts.h); swmm_open copies the names into buffers of this length
+MAXFNAME = 259
+
+
+def _windows_code_page() -> int | None:
+    """The ANSI code page Windows reads a C program's file names in, or None off Windows. swmm-toolkit hands SWMM
+    each path as UTF-8 and SWMM's fopen reads it in this code page, so a name outside ASCII reaches the disk as
+    another name unless the code page is UTF-8 (65001)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    return ctypes.windll.kernel32.GetACP()
 
 
 @dataclass
@@ -83,6 +98,7 @@ class SwmmBmi(Bmi):
 
     def __init__(self, last_update: bool = True):
         self._open = False
+        self._initialized = False          # stays true after finalize: the model's metadata can still be read
         self._vars: dict[str, _Var] = {}
         self._track_last_update = last_update
 
@@ -96,9 +112,11 @@ class SwmmBmi(Bmi):
                 "a SWMM model is already open in this process; swmm-toolkit holds one model at a time. "
                 "finalize() it first, or run the second model in its own process"
             )
+        self._initialized = False
         cfg_path = Path(config_file)
         if cfg_path.suffix.lower() == ".toml":
-            cfg = tomllib.loads(cfg_path.read_text())
+            with open(cfg_path, "rb") as f:            # TOML is UTF-8, whatever the platform's default
+                cfg = tomllib.load(f)
             inp = (cfg_path.parent / cfg["inp"]).resolve()
             run_dir = (cfg_path.parent / cfg.get("run_dir", inp.parent)).resolve()
             self._write_report = bool(cfg.get("report", True))
@@ -107,21 +125,56 @@ class SwmmBmi(Bmi):
             inp = cfg_path.resolve()
             run_dir = inp.parent
             self._write_report = True
-        run_dir.mkdir(parents=True, exist_ok=True)
         self.inp_path = inp
         self.rpt_path = run_dir / (inp.stem + ".rpt")
         self.out_path = run_dir / (inp.stem + ".out")
+        for what, path in (("input file", inp), ("report", self.rpt_path), ("output file", self.out_path)):
+            n = len(str(path).encode("utf-8", "surrogateescape"))
+            if n > MAXFNAME:
+                raise ValueError(
+                    f"SWMM keeps a file's path to {MAXFNAME} bytes (MAXFNAME) and cuts a longer one, so the {what} "
+                    f"would be read or written under another name; {path} is {n}. Use a shorter path or run_dir"
+                )
+            cp = _windows_code_page()
+            if cp is not None and cp != 65001 and not str(path).isascii():
+                raise ValueError(
+                    f"on Windows SWMM opens files by the system's code page (cp{cp}), not UTF-8, so the {what} "
+                    f"would be read or written under another name; {path} has a character outside ASCII. Use a "
+                    "path of ASCII characters (run_dir for the report and output), or turn on Windows' UTF-8 "
+                    "code page (Beta: Use Unicode UTF-8 for worldwide language support)"
+                )
+        run_dir.mkdir(parents=True, exist_ok=True)
 
-        S.swmm_open(str(inp), str(self.rpt_path), str(self.out_path))
+        # a failed swmm_open leaves SWMM's .inp and .rpt files open until swmm_close
+        try:
+            S.swmm_open(str(inp), str(self.rpt_path), str(self.out_path))
+        except Exception as e:
+            S.swmm_close()
+            raise self._swmm_error("open", e) from e
+        # anything that fails from here ends and closes SWMM, so the process can open a model again
+        started = False
         try:
             self._report_from_the_start()
             S.swmm_start(True)
-        except Exception:
-            S.swmm_close()
-            raise
+            started = True
+            self._setup()
+        except BaseException as e:
+            if started:
+                try:
+                    S.swmm_end()
+                except Exception:
+                    pass                                # the first error is the one to report
+            S.swmm_close()                              # SWMM's report is complete once closed
+            err = self._swmm_error("start", e) if isinstance(e, Exception) else e
+            if err is e:
+                raise
+            raise err from e
         self._open = True
+        self._initialized = True
         _active = self
 
+    def _setup(self) -> None:
+        inp = self.inp_path
         self.units = Units(FLOW_UNITS[int(S.simulation_get_unit(E.UnitProperty.FLOW_UNIT))])
         self._sections = _inp.read_sections(inp)
         self._read_objects()
@@ -141,6 +194,28 @@ class SwmmBmi(Bmi):
         self._mark_snap = self._start_snap
         self._before = self._start_snap
 
+    def _swmm_error(self, what: str, err: Exception) -> Exception:
+        """swmm-toolkit raises a bare Exception with SWMM's error code ("ERROR 200: one or more errors in input
+        file"). SWMM writes the errors themselves, with the line of the .inp at fault, to its report; they are added
+        to the message. Other exceptions pass through as they are."""
+        if type(err) is not Exception:
+            return err
+        found: list[str] = []
+        try:
+            lines = self.rpt_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            lines = []
+        for i, line in enumerate(lines):
+            if line.strip().startswith("ERROR"):
+                found.append(line.strip())
+                nxt = lines[i + 1].strip() if i + 1 < len(lines) else ""
+                if nxt and not nxt.startswith("ERROR"):
+                    found.append("    " + nxt)               # the .inp line SWMM quotes
+        msg = f"SWMM couldn't {what} {self.inp_path}: {str(err).strip()}"
+        if found:
+            msg += f"\nfrom its report, {self.rpt_path}:\n" + "\n".join(found)
+        return RuntimeError(msg)
+
     def _report_from_the_start(self) -> None:
         """SWMM keeps node, outfall and storage statistics only from its report's start (stats.c,
         stats_updateFlowStats). The volumes and loads built on them (node lateral inflow and flooding, storage
@@ -150,8 +225,8 @@ class SwmmBmi(Bmi):
         if list(report) != list(start):
             warnings.warn(
                 f"{Path(self.inp_path).name}: SWMM's report started {dt.datetime(*report)}, after the run's start "
-                f"{dt.datetime(*start)}; it now starts with the run, so SWMM keeps the statistics the node, outfall "
-                "and storage volumes come from from the first step (its report and output file cover the whole run)",
+                f"{dt.datetime(*start)}; it now starts with the run, so SWMM keeps, from the first step, the statistics "
+                "the node, outfall and storage volumes come from (its report and output file cover the whole run)",
                 stacklevel=3,
             )
             S.simulation_set_datetime(E.TimeProperty.REPORT_DATE, *start)
@@ -181,7 +256,16 @@ class SwmmBmi(Bmi):
             warnings.warn(
                 f"{self.inp_path.name} has no links, so SWMM keeps no node, outfall or storage statistics: "
                 "node lateral inflow and flooding volumes, storage losses and outfall loads aren't available",
-                stacklevel=3,
+                stacklevel=4,
+            )
+
+        for first, others, series in _inp.shared_rain_series(self._sections):
+            warnings.warn(
+                f"{self.inp_path.name}: rain gages {', '.join([first, *others])} read the same time series "
+                f"{series}. SWMM reads it once, for {first}, and {', '.join(others)} take {first}'s rain, so rain set "
+                f"on {first} through the API falls on {', '.join(others)} too, until each is set itself. Give each "
+                "gage its own series to set them apart",
+                stacklevel=4,
             )
 
         self.pollutants = ids(E.ObjectType.POLLUT)
@@ -217,7 +301,7 @@ class SwmmBmi(Bmi):
     # ---------------------------------------------------------- the variables
     def _define_vars(self) -> None:
         u = self.units
-        v = self._vars
+        v = self._vars = {}                 # an instance initialized again starts from no variables
         nsub, nnode, ngage, nlink = (self._n[g] for g in (GRID_SUBCATCH, GRID_NODE, GRID_GAGE, GRID_LINK))
 
         def sub(result, conv):
@@ -482,6 +566,14 @@ class SwmmBmi(Bmi):
             return
         n = round(stride)
         if abs(stride - n) > 1e-6:
+            if abs(self._t - round(self._t)) > 1e-6:
+                # swmm_stride counts whole seconds from now, and swmm-toolkit has no call to end a step elsewhere
+                raise ValueError(
+                    f"update_until can't land on {time} s from {self._t} s: SWMM strides whole seconds from now, and "
+                    "update() left the clock off a whole second (a variable routing step, or a fixed one that isn't "
+                    "whole seconds). Times a whole number of seconds from now still work; to land on whole seconds "
+                    "(midnights, say), step with update_until throughout rather than update()"
+                )
             raise ValueError(f"update_until moves in whole seconds; {stride} s from now isn't one")
         if self._track_last_update:
             self._before = self._now()
@@ -497,23 +589,28 @@ class SwmmBmi(Bmi):
 
     def next_midnight(self) -> float:
         """The time (s) of the next calendar midnight, or the run's end if sooner."""
+        self._check_initialized()
         now = self.start_datetime + dt.timedelta(seconds=self._t)
         nxt = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time())
         return min((nxt - self.start_datetime).total_seconds(), self._end)
 
     def get_current_time(self) -> float:
+        self._check_initialized()
         return self._t
 
     def get_start_time(self) -> float:
         return 0.0
 
     def get_end_time(self) -> float:
+        self._check_initialized()
         return self._end
 
     def get_time_step(self) -> float:
+        self._check_initialized()
         return self._route_step
 
     def get_time_units(self) -> str:
+        self._check_initialized()
         return f"s since {self.start_datetime:%Y-%m-%d %H:%M:%S}"
 
     # ---------------------------------------------------------------- finish
@@ -535,6 +632,10 @@ class SwmmBmi(Bmi):
         if not self._open:
             raise RuntimeError("the model isn't open; call initialize() first")
 
+    def _check_initialized(self):
+        if not self._initialized:
+            raise RuntimeError("the model isn't initialized; call initialize() first")
+
     # -------------------------------------------------------------- metadata
     def get_component_name(self) -> str:
         return self._name
@@ -552,6 +653,7 @@ class SwmmBmi(Bmi):
         return len(self._vars)
 
     def _var(self, name: str) -> _Var:
+        self._check_initialized()
         try:
             return self._vars[name]
         except KeyError:
@@ -580,6 +682,7 @@ class SwmmBmi(Bmi):
 
     def object_ids(self, grid: int) -> list[str]:
         """The SWMM names of a grid's points, in order."""
+        self._check_initialized()
         return list(self._ids[grid])
 
     def get_object_index(self, name: str, object_id: str) -> int:
@@ -597,44 +700,66 @@ class SwmmBmi(Bmi):
         return now - base[var.cumulative]
 
     def get_value(self, name: str, dest: np.ndarray) -> np.ndarray:
-        dest[:] = self._values(name)
-        return dest
+        return _fill(name, dest, self._values(name))
 
     def get_value_ptr(self, name: str) -> np.ndarray:
         raise NotImplementedError("SWMM's values aren't held in Python arrays; use get_value")
 
     def get_value_at_indices(self, name: str, dest: np.ndarray, inds: np.ndarray) -> np.ndarray:
-        dest[:] = self._values(name)[inds]
-        return dest
+        self._check_open()
+        return _fill(name, dest, self._values(name)[self._indices(name, inds)])
+
+    def _indices(self, name: str, inds) -> np.ndarray:
+        """A variable's indices, checked whole before any is used: integers, each a point of its grid."""
+        a = np.atleast_1d(np.asarray(inds))
+        if a.size == 0:
+            return a.astype(np.intp)
+        if a.dtype.kind not in "iu":
+            # a boolean mask would be read as the indices 0 and 1
+            raise TypeError(f"{name}: indices must be integers, not {a.dtype}")
+        n = self.get_grid_size(self.get_var_grid(name))
+        bad = a[(a < 0) | (a >= n)]
+        if bad.size:
+            raise IndexError(f"{name}: indices {bad.tolist()} are outside its grid's 0 to {n - 1}")
+        return a.astype(np.intp)
 
     def set_value(self, name: str, src: np.ndarray) -> None:
+        self._check_open()
         self.set_value_at_indices(name, np.arange(self.get_grid_size(self.get_var_grid(name))), src)
 
     def set_value_at_indices(self, name: str, inds: np.ndarray, src: np.ndarray) -> None:
         """Set an input; it holds from the next step until set again.
 
-        ``node_water__external_inflow_volume_flow_rate`` (m3 s-1) is added to
-        any inflow the .inp gives the node. Read back what entered with
+        ``node_water__external_inflow_volume_flow_rate`` (m3 s-1, not negative)
+        is added to any inflow the .inp gives the node. Read back what entered with
         ``drainage_system_water__external_inflow_volume*`` or the node's
         ``node_water__lateral_inflow_volume*``.
         ``rain_gage_water__precipitation_leq-volume_flux`` (m s-1) replaces the
         gage's own rain from then on, for the rest of the run.
         """
         self._check_open()
-        inds = np.atleast_1d(np.asarray(inds, dtype=int))
-        src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
-        if not np.all(np.isfinite(src)):
-            raise ValueError(f"{name}: values must be finite")
         if name not in self.get_input_var_names():
             raise KeyError(f"{name!r} isn't an input; inputs are {self.get_input_var_names()}")
+        # everything is checked before SWMM is given any value, so a bad call sets nothing
+        inds = self._indices(name, inds)
+        try:
+            src = np.broadcast_to(np.asarray(src, dtype=np.float64), inds.shape)
+        except ValueError:
+            raise ValueError(f"{name}: {np.size(src)} values for {inds.size} indices") from None
+        if not np.all(np.isfinite(src)):
+            raise ValueError(f"{name}: values must be finite")
+        if name == INPUT_INFLOW and np.any(src < 0):
+            # SWMM takes a negative inflow from the node whether or not the node holds that water; at a dry node
+            # the water taken doesn't exist and the routing balance is off by it (docs/swmm-notes.md)
+            raise ValueError(f"{name}: inflow can't be negative")
+        if name == INPUT_RAIN and np.any(src < 0):
+            raise ValueError(f"{name}: rain can't be negative")
         if name == INPUT_INFLOW:
             for i, q in zip(inds, src):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))
                 self._inflow[i] = q
                 self._inflow_set[i] = True
         elif name == INPUT_RAIN:
-            if np.any(src < 0):
-                raise ValueError(f"{name}: rain can't be negative")
             for i, r in zip(inds, src):
                 S.raingage_set_precipitation(int(i), self.units.to_rain_rate(float(r)))
                 self._rain[i] = r
@@ -651,17 +776,20 @@ class SwmmBmi(Bmi):
         return 0 if grid == GRID_SYSTEM else 2
 
     def get_grid_size(self, grid: int) -> int:
+        self._check_initialized()
         return self._n[grid]
 
     def get_grid_node_count(self, grid: int) -> int:
-        return self._n[grid]
+        return self.get_grid_size(grid)
 
     def get_grid_x(self, grid: int, x: np.ndarray) -> np.ndarray:
         """Map x in the .inp's own map units ([COORDINATES], [POLYGONS] centroids); NaN where absent."""
+        self._check_initialized()
         x[:] = self._xy[grid][:, 0]
         return x
 
     def get_grid_y(self, grid: int, y: np.ndarray) -> np.ndarray:
+        self._check_initialized()
         y[:] = self._xy[grid][:, 1]
         return y
 
@@ -694,6 +822,18 @@ class SwmmBmi(Bmi):
 
     def get_grid_nodes_per_face(self, grid, nodes_per_face):
         raise NotImplementedError("points have no faces")
+
+
+def _fill(name: str, dest: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Copy a variable's values into ``dest``, which must be float64 and hold exactly as many: an integer dest
+    would truncate them, and numpy would spread one value over a larger dest."""
+    if not isinstance(dest, np.ndarray) or dest.dtype != np.float64:
+        kind = dest.dtype if isinstance(dest, np.ndarray) else type(dest).__name__
+        raise TypeError(f"{name}: dest must be a float64 array, the variable's type, not {kind}")
+    if dest.size != values.size:
+        raise ValueError(f"{name}: dest holds {dest.size} values; there are {values.size}")
+    dest[...] = values.reshape(dest.shape)
+    return dest
 
 
 # SWMM's routing totals (attribute, variable name)

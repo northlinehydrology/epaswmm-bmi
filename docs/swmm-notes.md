@@ -70,6 +70,11 @@ There is none for a pollutant's units or for map coordinates either; the wrapper
   again, so the run's total is exact (`test_inflow_holds_until_set_again`). A ledger books what SWMM took, read back
   from `drainage_system_water__external_inflow_volume_since_mark`. The half-step difference is water in transit.
 
+- **A negative inflow set at a node** is taken from the node whether or not the node holds that water. At a dry node
+  the water taken doesn't exist. In the test campus, −0.05 m3/s at the dry junction J3 for the first 4 hours gave the
+  node −719 m3 of lateral inflow, the system 0 m3 of external inflow, and a routing balance 460 m3 short (SWMM's
+  error −100%). The wrapper refuses negative inflow (`test_negative_inflow_is_refused`).
+
 ## Per-object totals against the system's
 
 The objects' volumes add up to the system's terms, with these exceptions. Each is SWMM's own bookkeeping, held by
@@ -85,8 +90,10 @@ The objects' volumes add up to the system's terms, with these exceptions. Each i
   from it, summed. The system's terms convert the same volumes to rates and integrate them as trapezoids across
   steps of different lengths. With a fixed routing step the two agree exactly. With a variable step they don't: in
   Basin Ledger's synthetic campus, a pond draining its starting water had 59.2 m3 of seepage by its own steps and
-  61.2 m3 in the system's term, 3.3% apart. The unit's sum is what left the pond, so a ledger books that, and the
-  difference is SWMM's own integration error.
+  61.2 m3 in the system's term, 3.3% apart. In the test campus with `VARIABLE_STEP 0.75`, the pond's seepage was
+  69.8 m3 by its own steps and 75.4 m3 in the system's term, 7.4% apart, and its evaporation 0.013% apart
+  (`test_storage_losses_against_the_system` holds both gaps, and exact agreement with a fixed step). The unit's sum
+  is what left the pond, so a ledger books that, and the difference is SWMM's own integration error.
 - **Outflow.** The outfalls' volumes sum to no more than the system's outflow. SWMM also counts water leaving at a
   node with nowhere to send it.
 
@@ -142,7 +149,12 @@ clock reaches or passes the routing step's end. Routing then interpolates the ru
   without strides: `test_step_by_step_equals_by_day_when_the_step_divides_the_day` checks it bit for bit. With a
   variable step, or a step that doesn't divide the day, the cut steps make it a slightly different run of the same
   model. SWMM's continuity holds either way.
-- **Whole seconds.** `swmm_stride` takes them, so `update_until` does too.
+- **Whole seconds.** `swmm_stride` takes them, so `update_until` does too. They are counted from SWMM's clock, so
+  once `update()` has left the clock off a whole second (a variable routing step, or a fixed one that isn't whole
+  seconds), no stride lands on a whole second again, and swmm-toolkit has no call to end a step anywhere else.
+  `update_until` then refuses a target that isn't a whole number of seconds away and says why
+  (`test_update_until_after_update_off_whole_seconds`). A coupling that needs midnights steps by `update_until`
+  throughout.
 
 ## A bug in SWMM 5.2.4: seepage from FUNCTIONAL and shaped storage units in SI models
 
@@ -161,8 +173,20 @@ The bug is in `exfil_initState` (`exfil.c`, lines 135 and 147 in both the EPA an
 
 - **One model per process.** swmm-toolkit keeps the model in global memory, so the wrapper refuses a second model
   while one is open. pyswmm has the same limit. Several SWMM sites run in several processes.
+- **Long paths.** SWMM keeps a file's path to 259 bytes (`MAXFNAME`, `consts.h`) and cuts a longer one. With the
+  output file's path at 260 bytes, SWMM wrote `m.ou` in the same folder rather than `m.out`. The wrapper refuses an
+  input, report or output path past 259 bytes at `initialize` (`test_paths_longer_than_swmm_keeps_are_refused`).
+- **Names outside ASCII.** SWMM reads an `.inp` as bytes. swmm-toolkit hands back object names decoded as UTF-8,
+  with any bytes that aren't UTF-8 kept as surrogate escapes: `MES_é` in a Latin-1 file comes back as
+  `'MES_\udce9'`. The wrapper reads the `.inp` the same way, so the names it takes from the file (pollutant units,
+  coordinates) match the toolkit's. To look up such an object, use the name as `object_ids()` gives it.
 - **Rain set through the API.** It switches the gage to API rain (`RAIN_API`) for the rest of the run; the gage's
   own series is no longer read. A value set holds until set again.
+- **Gages that share a time series.** SWMM makes a gage that names the same `TIMESERIES` as an earlier gage its
+  co-gage (`gage.c`, `gage_validate`; names match without case): the series is read once, for the first gage, and
+  the later one takes the first's rain. That holds for rain set through the API too: rain set on the first gage
+  falls on both, until the later gage is set itself (`test_gages_sharing_a_series_are_named`). swmm-toolkit can't
+  undo it, so the wrapper warns at `initialize`, naming the gages. Giving each gage its own series sets them apart.
 - **macOS after a reinstall.** If Python is killed on import after swmm-toolkit is reinstalled, ad-hoc sign its
   bundled libraries:
 

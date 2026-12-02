@@ -5,8 +5,46 @@
 - A report starting after the run (`REPORT_START_DATE`) is moved to the run's start, with a warning. SWMM keeps node,
   outfall and storage statistics only from the report's start, so node lateral inflow and flooding volumes, storage
   losses and outfall loads were missing the days before it.
-- Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
-  the unit's sum is what left it.
+- A negative inflow set at a node is refused (`ValueError`, naming the variable), as negative rain already was.
+  SWMM takes it from the node whether or not the node holds that water, so at a dry node it made water: −0.05 m3/s at
+  a dry junction for 4 hours put the routing balance 460 m3 out.
+- A model SWMM can't open or start raises a `RuntimeError` that carries the errors SWMM wrote to its report, with
+  the line of the `.inp` at fault, rather than SWMM's error code alone ("ERROR 200: one or more errors in input
+  file"). SWMM is closed first: a failed open used to keep the `.inp` and `.rpt` files open for the rest of the
+  process.
+- An error in `initialize` after SWMM has started (pollutant names that make the same variable name, units not
+  read) ends and closes SWMM. It used to leave SWMM open, so the process refused every later model as "already
+  open".
+- The `.inp` is read with bytes that aren't UTF-8 kept as surrogate escapes, as swmm-toolkit returns object
+  names. A pollutant named outside ASCII in a Latin-1 file failed to initialize ("concentration units not read"),
+  and a node's coordinates weren't found.
+- An instance initialized again, on another model, starts from that model's variables. It kept the first model's,
+  so a pollutant variable from the first model was offered and failed when read.
+- Indices to `set_value_at_indices` and `get_value_at_indices` are checked whole before any is used, and the error
+  names the variable. Indices that aren't integers are refused (`TypeError`): a boolean mask was read as the
+  indices 0 and 1. Indices outside the grid are refused (`IndexError`): one out of range used to raise swmm-toolkit's
+  bare "Object index out of Bounds" after the indices before it had been set.
+- Rain gages that name the same `TIMESERIES` are named in a warning at `initialize`. SWMM makes the later one a
+  co-gage of the first, so rain set on the first through the API also falls on the later one until it is set
+  itself.
+- An `.inp`, report or output path longer than SWMM keeps (259 bytes, `MAXFNAME`) is refused at `initialize`.
+  SWMM cut it, so the output file was written under another name.
+- On Windows, a path with a character outside ASCII is refused at `initialize` unless the system code page is
+  UTF-8. SWMM's `fopen` reads the path in the code page, so it opened another name (`ERROR 305: cannot open report
+  file`).
+- `update_until` after `update()` has left the clock off a whole second (a variable routing step) says why it can't
+  land on the time asked and what does work. SWMM strides whole seconds from its clock and the toolkit has no call
+  to end a step elsewhere, so it can't be made to land there.
+- A TOML config is read as UTF-8, as TOML is. It was read in the platform's encoding, which on Windows is
+  usually cp1252, so a path outside ASCII came out wrong.
+- `get_value` and `get_value_at_indices` refuse a `dest` that isn't float64 (an integer one truncated the values)
+  or doesn't hold exactly the values asked for (one value was spread over a larger `dest`).
+- Before `initialize`, time, grid and variable calls and `set_value` raise "call initialize() first". They failed
+  on a missing attribute, or named the variable as unknown. After `finalize` the model's metadata and last time can
+  still be read.
+- Notes: with a variable routing step, a storage unit's losses and the system's terms differ by several percent
+  (seepage 3.3% apart in one campus, 7.4% in the test campus); the unit's sum is what left it. A test holds the
+  test campus's gap.
 
 ## 0.1.0 (2026-11-30)
 
