@@ -188,14 +188,20 @@ def test_rates_integrate_to_the_volumes(tmp_path, units):
 
 @pytest.mark.parametrize("variable_step", [0.0, 0.75])
 def test_storage_losses_against_the_system(run, variable_step):
-    """A storage unit's losses against the system's terms (docs/swmm-notes.md).
+    """A storage unit's own losses against the system's terms (docs/swmm-notes.md, Storage losses).
 
-    The unit's are the volumes each step took, summed; the system's are trapezoids of the rates across steps.
-    With a fixed step they are the same. With a variable step they aren't, and the gap is pinned here so a change
-    in SWMM or the wrapper shows: in this campus the pond's seepage is 7.4% under the system's term (held to half
-    a percentage point), its evaporation 0.013% under (held to 0.05%).
+    SWMM sums a unit's losses as each step's rate times that step (node.c, storage_getLosses); the unit's volume
+    loses the mean of the last step's rate and this one's (dynwave.c), and the system's terms book each rate half
+    over its step and half over the next (routing.c, routing_execute), which comes to the same. With a fixed step
+    the three agree. With a variable step the unit's sum is short, and the gap is pinned here so a change in SWMM or
+    the wrapper shows: in this campus the pond's seepage is 7.4% under (held to half a percentage point), its
+    evaporation 0.013% under (held to 0.05%), and initialize warns.
     """
-    m = run("CMS", variable_step=variable_step)
+    if variable_step:
+        with pytest.warns(UserWarning, match="variable step.*storage units"):
+            m = run("CMS", variable_step=variable_step)
+    else:
+        m = run("CMS", variable_step=variable_step)
     r = _run_to_end(m)["drainage_system"]
     exfil = value(m, "storage_water__exfiltration_volume").sum() / r["exfiltration"] - 1.0
     evap = value(m, "storage_water__evaporation_volume").sum() / r["evaporation"] - 1.0
@@ -204,3 +210,31 @@ def test_storage_losses_against_the_system(run, variable_step):
     else:
         assert exfil == pytest.approx(-0.0739, abs=0.005)
         assert evap == pytest.approx(-0.000135, abs=0.0005)
+
+
+@pytest.mark.filterwarnings("ignore:.*variable step:UserWarning")
+@pytest.mark.parametrize("variable_step", [0.0, 0.75])
+def test_what_left_the_storage_units_is_the_systems_term(run, variable_step):
+    """Step by step, what each unit lost by SWMM's dynamic-wave volume update, 0.5 (L[k-1] + L[k]) dt[k], with
+    L[k] the unit's loss rate over step k (its own sum's increment over dt[k]), adds up to the system's term, not to
+    the unit's own sum. The campus's conduits are closed and don't seep, so the system's terms are the pond's."""
+    m = run("CMS", variable_step=variable_step)
+    t0 = 0.0
+    s0 = np.zeros(2)
+    rate0 = np.zeros(2)
+    left = np.zeros(2)
+    while m.get_current_time() < m.get_end_time():
+        m.update()
+        t1 = m.get_current_time()
+        s1 = np.array([value(m, "storage_water__evaporation_volume").sum(),
+                       value(m, "storage_water__exfiltration_volume").sum()])
+        rate = (s1 - s0) / (t1 - t0)
+        left += 0.5 * (rate0 + rate) * (t1 - t0)
+        t0, s0, rate0 = t1, s1, rate
+    r = m.continuity()["drainage_system"]
+    system = np.array([r["evaporation"], r["exfiltration"]])
+    assert left == pytest.approx(system, rel=1e-9)
+    if variable_step:
+        assert s0[1] < 0.95 * system[1]           # the unit's own sum is the one that's short
+    else:
+        assert s0 == pytest.approx(system, rel=1e-12)
