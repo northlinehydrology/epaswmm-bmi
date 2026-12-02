@@ -32,6 +32,8 @@
 - `update_until` after `update()` has left the clock off a whole second (a variable routing step) says why it can't
   land on the time asked and what does work. SWMM strides whole seconds from its clock and the toolkit has no call
   to end a step elsewhere, so it can't be made to land there.
+- A TOML config is read as UTF-8, as TOML is. It was read in the platform's encoding, which on Windows is
+  usually cp1252, so a path outside ASCII came out wrong.
 - Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
   the unit's sum is what left it.
 

@@ -93,6 +93,19 @@ def test_toml_config_and_report(tmp_path):
     m.finalize()                                 # twice is fine
 
 
+def test_toml_config_is_read_as_utf8(tmp_path):
+    """TOML is UTF-8; read as text it took the platform's encoding (cp1252 on Windows)."""
+    inp = write_campus(tmp_path / "model", "CMS")
+    cfg = tmp_path / "run.toml"
+    cfg.write_bytes(f"inp = '{inp}'\nrun_dir = 'sortie/\u00e9t\u00e9'\n".encode("utf-8"))
+    m = SwmmBmi()
+    m.initialize(str(cfg))
+    try:
+        assert m.rpt_path.parent.name == "\u00e9t\u00e9"
+    finally:
+        m.finalize()
+
+
 def test_inflow_holds_until_set_again(run):
     m = run("CMS", pollutants=False)
     j = m.get_object_index(INPUT_INFLOW, "J3")

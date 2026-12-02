@@ -101,7 +101,8 @@ class SwmmBmi(Bmi):
             )
         cfg_path = Path(config_file)
         if cfg_path.suffix.lower() == ".toml":
-            cfg = tomllib.loads(cfg_path.read_text())
+            with open(cfg_path, "rb") as f:            # TOML is UTF-8, whatever the platform's default
+                cfg = tomllib.load(f)
             inp = (cfg_path.parent / cfg["inp"]).resolve()
             run_dir = (cfg_path.parent / cfg.get("run_dir", inp.parent)).resolve()
             self._write_report = bool(cfg.get("report", True))
