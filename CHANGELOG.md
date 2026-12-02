@@ -39,8 +39,9 @@
 - Before `initialize`, time, grid and variable calls and `set_value` raise "call initialize() first". They failed
   on a missing attribute, or named the variable as unknown. After `finalize` the model's metadata and last time can
   still be read.
-- Notes: with a variable routing step, a storage unit's losses and the system's terms differ by up to a few percent;
-  the unit's sum is what left it.
+- Notes: with a variable routing step, a storage unit's losses and the system's terms differ by several percent
+  (seepage 3.3% apart in one campus, 7.4% in the test campus); the unit's sum is what left it. A test holds the
+  test campus's gap.
 
 ## 0.1.0 (2026-11-30)
 

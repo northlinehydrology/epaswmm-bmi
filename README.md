@@ -329,7 +329,7 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   are summed as trapezoids. A day's load over its volume is close to, not exactly, a flow-weighted mean.
 - **The report starts with the run.** SWMM keeps the statistics several volumes and loads come from only from its
   report's start, so the wrapper moves a later `REPORT_START_DATE` to the run's start, with a warning.
-- **Storage losses with a variable step.** A storage unit's losses and SWMM's system terms can differ by a few percent;
+- **Storage losses with a variable step.** A storage unit's losses and SWMM's system terms can differ by several percent;
   the unit's sum is what left it ([docs/swmm-notes.md](docs/swmm-notes.md)).
 - **Paths up to 259 bytes.** SWMM cuts a longer file path, so the wrapper refuses an `.inp`, report or output path
   past that. A deep `run_dir` is the usual cause.
