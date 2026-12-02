@@ -333,6 +333,8 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   the unit's sum is what left it ([docs/swmm-notes.md](docs/swmm-notes.md)).
 - **Paths up to 259 bytes.** SWMM cuts a longer file path, so the wrapper refuses an `.inp`, report or output path
   past that. A deep `run_dir` is the usual cause.
+- **ASCII paths on Windows.** SWMM opens files by the Windows code page, not UTF-8, so a path with a character
+  outside ASCII (`Bärenbach`, `été`) is refused there unless Windows' UTF-8 code page is on. Other systems take any name.
 - **Integer seconds.** `update_until` needs whole seconds from the current time. After `update()` with a variable
   routing step the clock is off whole seconds, and `update_until` can't reach a midnight again: step by
   `update_until` throughout when the ledger needs midnights.

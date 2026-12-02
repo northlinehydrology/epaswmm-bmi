@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import math
 import re
+import sys
 import tomllib
 import warnings
 from dataclasses import dataclass
@@ -47,6 +48,17 @@ _active: "SwmmBmi | None" = None
 
 # SWMM's longest file path (consts.h); swmm_open copies the names into buffers of this length
 MAXFNAME = 259
+
+
+def _windows_code_page() -> int | None:
+    """The ANSI code page Windows reads a C program's file names in, or None off Windows. swmm-toolkit hands SWMM
+    each path as UTF-8 and SWMM's fopen reads it in this code page, so a name outside ASCII reaches the disk as
+    another name unless the code page is UTF-8 (65001)."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+
+    return ctypes.windll.kernel32.GetACP()
 
 
 @dataclass
@@ -122,6 +134,14 @@ class SwmmBmi(Bmi):
                 raise ValueError(
                     f"SWMM keeps a file's path to {MAXFNAME} bytes (MAXFNAME) and cuts a longer one, so the {what} "
                     f"would be read or written under another name; {path} is {n}. Use a shorter path or run_dir"
+                )
+            cp = _windows_code_page()
+            if cp is not None and cp != 65001 and not str(path).isascii():
+                raise ValueError(
+                    f"on Windows SWMM opens files by the system's code page (cp{cp}), not UTF-8, so the {what} "
+                    f"would be read or written under another name; {path} has a character outside ASCII. Use a "
+                    "path of ASCII characters (run_dir for the report and output), or turn on Windows' UTF-8 "
+                    "code page (Beta: Use Unicode UTF-8 for worldwide language support)"
                 )
         run_dir.mkdir(parents=True, exist_ok=True)
 

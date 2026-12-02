@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from epaswmm_bmi import INPUT_INFLOW, INPUT_RAIN, SwmmBmi
+from epaswmm_bmi import bmi as bmimod
 from epaswmm_bmi import inp as inpmod
 from epaswmm_bmi.bmi import GRID_GAGE, GRID_NODE, GRID_OUTFALL, GRID_STORAGE, GRID_SUBCATCH, GRID_SYSTEM
 
@@ -97,13 +98,40 @@ def test_toml_config_is_read_as_utf8(tmp_path):
     """TOML is UTF-8; read as text it took the platform's encoding (cp1252 on Windows)."""
     inp = write_campus(tmp_path / "model", "CMS")
     cfg = tmp_path / "run.toml"
-    cfg.write_bytes(f"inp = '{inp}'\nrun_dir = 'sortie/\u00e9t\u00e9'\n".encode("utf-8"))
+    cfg.write_bytes(f"inp = '{inp.as_posix()}'\nrun_dir = 'sortie/\u00e9t\u00e9'\n".encode("utf-8"))
     m = SwmmBmi()
+    if bmimod._windows_code_page() not in (None, 65001):    # SWMM couldn't open the folder; the name still read right
+        with pytest.raises(ValueError, match="sortie.\u00e9t\u00e9"):
+            m.initialize(str(cfg))
+        return
     m.initialize(str(cfg))
     try:
         assert m.rpt_path.parent.name == "\u00e9t\u00e9"
     finally:
         m.finalize()
+
+
+@pytest.mark.parametrize("cp", [1252, 932])
+def test_a_path_outside_ascii_refused_on_a_windows_code_page(tmp_path, monkeypatch, cp):
+    """SWMM's fopen reads the UTF-8 path in the Windows code page, so the file would be another name; refused
+    before SWMM opens anything."""
+    monkeypatch.setattr(bmimod, "_windows_code_page", lambda: cp)
+    inp = write_campus(tmp_path / "B\u00e4renbach", "CMS")
+    with pytest.raises(ValueError, match=f"code page \\(cp{cp}\\).*input file"):
+        SwmmBmi().initialize(str(inp))
+    ascii_inp = write_campus(tmp_path / "plain", "CMS")
+    cfg = tmp_path / "run.toml"
+    cfg.write_bytes(f"inp = '{ascii_inp.as_posix()}'\nrun_dir = 'r\u00e9sultats'\n".encode("utf-8"))
+    with pytest.raises(ValueError, match="the report would"):
+        SwmmBmi().initialize(str(cfg))
+
+
+@pytest.mark.skipif(bmimod._windows_code_page() not in (None, 65001), reason="needs a UTF-8 code page or not Windows")
+def test_a_path_outside_ascii_opens_where_the_code_page_is_utf8(tmp_path, monkeypatch):
+    monkeypatch.setattr(bmimod, "_windows_code_page", lambda: 65001)
+    m = SwmmBmi()
+    m.initialize(str(write_campus(tmp_path / "B\u00e4renbach", "CMS")))
+    m.finalize()
 
 
 def test_inflow_holds_until_set_again(run):

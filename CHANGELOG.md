@@ -29,6 +29,9 @@
   itself.
 - An `.inp`, report or output path longer than SWMM keeps (259 bytes, `MAXFNAME`) is refused at `initialize`.
   SWMM cut it, so the output file was written under another name.
+- On Windows, a path with a character outside ASCII is refused at `initialize` unless the system code page is
+  UTF-8. SWMM's `fopen` reads the path in the code page, so it opened another name (`ERROR 305: cannot open report
+  file`).
 - `update_until` after `update()` has left the clock off a whole second (a variable routing step) says why it can't
   land on the time asked and what does work. SWMM strides whole seconds from its clock and the toolkit has no call
   to end a step elsewhere, so it can't be made to land there.
