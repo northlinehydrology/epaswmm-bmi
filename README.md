@@ -395,7 +395,7 @@ Two more sets of models, so the tests aren't only on a model written for them:
 | `test_stepping.py` | Midnight landings with a 37 s step and with a variable step. Step-by-step equals day-by-day. Drainage volumes split exactly at midnight. The runoff clock. Bad times |
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
 | `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
-| `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold |
+| `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold. Inputs and indices checked before anything is set. A model SWMM refuses, or a failed `initialize`, leaves SWMM closed. Names outside ASCII, gages sharing a series, long paths, calls before `initialize` |
 | `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
 
 ## Prior work
