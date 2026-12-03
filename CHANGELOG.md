@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-03)
 
 - A withdrawal from a storage unit (`storage_water__withdrawal_volume_flow_rate`, held to what the unit has above
   `storage_water__withdrawal_minimum_depth`; docs/swmm-notes.md, Withdrawals from a storage unit). While a unit

@@ -7,4 +7,4 @@ from .bmi import INPUT_FLOOR, INPUT_INFLOW, INPUT_RAIN, INPUT_WITHDRAWAL, SwmmBm
 from .units import Units
 
 __all__ = ["SwmmBmi", "Units", "INPUT_INFLOW", "INPUT_RAIN", "INPUT_WITHDRAWAL", "INPUT_FLOOR"]
-__version__ = "0.2.1"
+__version__ = "0.3.0"
