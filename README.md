@@ -190,6 +190,19 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
   step times the change. The difference comes back when the rate changes again.
 - Book what SWMM took, not what was set.
 
+**A withdrawal from a storage unit** (`storage_water__withdrawal_volume_flow_rate`, m3/s, and
+`storage_water__withdrawal_minimum_depth`, m; docs/swmm-notes.md, Withdrawals from a storage unit):
+
+- The rate asked is taken while the unit's depth is above its minimum, never more than it holds over a step, and
+  holds until set again. A unit at its minimum gives nothing, so no water is made.
+- While any unit is withdrawing, the model steps one routing step at a time (a fixed step of whole seconds), each
+  step's rate set as a negative lateral flow.
+- What was taken is `storage_water__withdrawal_volume` (and `drainage_system_water__withdrawal_volume`), booked as SWMM
+  moves the water: the mean of the last step's rate and this one's, times the step. SWMM books it as the system's
+  outflow; the wrapper takes it out of the outflow (which stays what left through the outfalls) and books it as its
+  own term in `continuity()`.
+- A unit can't have an inflow and a withdrawal set at once: SWMM books a node's lateral flow net.
+
 **Rain at a gage** (`rain_gage_water__precipitation_leq-volume_flux`, m/s):
 
 - It replaces the gage's own series from then on, and holds until set again.
@@ -235,6 +248,7 @@ coordinates, or NaN where it has none.
 | `outfall_water_<pollutant>__mass_concentration` | 2 | kg m-3 (count m-3) |
 | `outfall_water_<pollutant>__mass_flow_rate` (flow times concentration) | 2 | kg s-1 |
 | `storage_water__volume`, `storage_water__depth` | 3 | m3, m |
+| `storage_water__withdrawal_volume_flow_rate` (input), `storage_water__withdrawal_minimum_depth` (input) | 3 | m3 s-1, m |
 | `rain_gage_water__precipitation_leq-volume_flux` (input) | 4 | m s-1 |
 | `link_water__volume_flow_rate`, `link_water__depth`, `link_water__volume` | 5 | m3 s-1, m, m3 |
 | `drainage_system_water__stored_volume` (nodes and links) | 6 | m3 |
@@ -253,8 +267,8 @@ coordinates, or NaN where it has none.
 | `outfall_water__outflow_volume` | 2 | m3 |
 | `subcatchment_water_<pollutant>__washoff_mass` | 0 | kg (count) |
 | `outfall_water_<pollutant>__outflow_mass` | 2 | kg (count) |
-| `storage_water__{evaporation,exfiltration}_volume` | 3 | m3 |
-| `drainage_system_water__{dry_weather_inflow,wet_weather_inflow,groundwater_inflow,rdii_inflow,external_inflow,flooding,outflow,evaporation,exfiltration}_volume` | 6 | m3 |
+| `storage_water__{evaporation,exfiltration,withdrawal}_volume` | 3 | m3 |
+| `drainage_system_water__{dry_weather_inflow,wet_weather_inflow,groundwater_inflow,rdii_inflow,external_inflow,flooding,outflow,evaporation,exfiltration,withdrawal}_volume` | 6 | m3 |
 | `land_surface_water__{precipitation,runon,evaporation,infiltration,runoff,lid_drain,snow_removal}_volume` | 6 | m3 |
 
 `<pollutant>` is the pollutant's name in lower case, with any run of other characters made a hyphen (`TSS` becomes
@@ -402,6 +416,7 @@ Two more sets of models, so the tests aren't only on a model written for them:
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
 | `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
 | `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold. Inputs and indices checked before anything is set. A model SWMM refuses, or a failed `initialize`, leaves SWMM closed. Names outside ASCII, gages sharing a series, long paths, calls before `initialize` |
+| `test_withdrawal.py` | A tank's withdrawal stops at its minimum depth within a step; what was taken is the volume lost, SWMM's own booking of it, and kept out of the outflow; the balance is off by SWMM's error as without it; a withdrawal ends after one step's ramp; a dry unit gives nothing; refusals |
 | `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
 
 ## Prior work

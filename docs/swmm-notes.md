@@ -75,6 +75,33 @@ There is none for a pollutant's units or for map coordinates either; the wrapper
   node −719 m3 of lateral inflow, the system 0 m3 of external inflow, and a routing balance 460 m3 short (SWMM's
   error −100%). The wrapper refuses negative inflow (`test_negative_inflow_is_refused`).
 
+## Withdrawals from a storage unit (Dec 2, 2026)
+
+A negative inflow is taken from a node whether or not the node holds the water (above), so the wrapper refuses one
+on `node_water__external_inflow_volume_flow_rate`. A withdrawal from a storage unit is its own input
+(`storage_water__withdrawal_volume_flow_rate`, with `storage_water__withdrawal_minimum_depth`), taken step by step:
+
+- **Held to what the unit has.** While any unit withdraws, the wrapper steps one routing step at a time. Before each
+  step it reads the unit's depth and volume. Above the minimum depth the rate is what was asked, never more than the
+  volume over the step; at or below it, nothing. It sets that rate as the node's negative lateral flow. A unit stops
+  at its minimum, short by at most one step's water: in a 100 m2 tank at 0.001 m3/s and 15 s steps, 0.00015 m. A
+  minimum above zero keeps the unit off dry, where SWMM would make the water. A unit with nothing to give gives
+  nothing, and the balance closes to the digit.
+- **What SWMM does with it.** SWMM moves a storage unit's volume by the mean of the last step's net flow and this
+  one's times the step, so a rate's first step takes half of it and its last step after it ends the other half. It
+  books the water as the system's outflow (massbal.c), though nothing left through an outfall. The wrapper books what
+  it set the same way and finds SWMM's outflow larger by exactly that, to 1e-9 m3 over 80 m3. So it takes the
+  withdrawals out of `drainage_system_water__outflow_volume*`, which stays what left through the outfalls, and books
+  them as `storage_water__withdrawal_volume*` and `drainage_system_water__withdrawal_volume*`, and as `withdrawal`
+  among the routing terms of `continuity()`.
+- **The balance.** In the tank, the volume lost was 80.001 m3 against 80.010 taken: SWMM's own routing error,
+  1e-4 of the water, the same as any flow out of a unit. With a weir draining the tank too, the routing balance is off
+  by SWMM's error on the weir, 0.93 m3 with the withdrawal and without it (`tests/test_withdrawal.py`).
+- **Limits.** A fixed routing step of whole seconds (the steps must land where the wrapper books them). Storage units
+  only: a junction holds almost no water, so a withdrawal from it would be a withdrawal from what passes. A unit
+  can't have an inflow and a withdrawal set at once, since SWMM books a node's lateral flow net. Stepping a step at a
+  time costs Python's call per step: the test campus's 60 days took 3.2 s withdrawing against 1.3 s without.
+
 ## Per-object totals against the system's
 
 The objects' volumes add up to the system's terms, with these exceptions. Each is SWMM's own bookkeeping, held by

@@ -3,8 +3,8 @@
 Not affiliated with or endorsed by the U.S. Environmental Protection Agency.
 """
 
-from .bmi import INPUT_INFLOW, INPUT_RAIN, SwmmBmi
+from .bmi import INPUT_FLOOR, INPUT_INFLOW, INPUT_RAIN, INPUT_WITHDRAWAL, SwmmBmi
 from .units import Units
 
-__all__ = ["SwmmBmi", "Units", "INPUT_INFLOW", "INPUT_RAIN"]
+__all__ = ["SwmmBmi", "Units", "INPUT_INFLOW", "INPUT_RAIN", "INPUT_WITHDRAWAL", "INPUT_FLOOR"]
 __version__ = "0.2.1"
