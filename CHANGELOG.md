@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.1 (2026-12-02)
 
 - With a variable routing step, a storage unit's own evaporation and seepage (`storage_water__*_volume`) are short of
   what left it, and `initialize` now warns. SWMM's unit statistics add each step's loss rate times that step; the
