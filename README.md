@@ -24,10 +24,10 @@ With these, a driver that steps several models one day at a time, such as
 [Basin Ledger](https://github.com/northlinehydrology/basinledger), can book SWMM's daily water and loads in a ledger
 that must conserve.
 
-**Status:** 0.2.1, released 2026-12-02 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
+**Status:** 0.3.0, released 2026-12-03 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
-- the suite: 150 tests, run on a three-day test campus written in all six flow units, the same campus in winter
+- the suite: 158 tests, run on a three-day test campus written in all six flow units, the same campus in winter
   (snow, RDII, an LID, a pump under a control rule), and seven public models (EPA's examples and pyswmm's test
   models);
 - CSDMS's BMI conformance tests, on the campus and on each public model;
@@ -193,7 +193,8 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
 **A withdrawal from a storage unit** (`storage_water__withdrawal_volume_flow_rate`, m3/s, and
 `storage_water__withdrawal_minimum_depth`, m; docs/swmm-notes.md, Withdrawals from a storage unit):
 
-- The rate asked is taken while the unit's depth is above its minimum, never more than it holds over a step, and
+- The rate asked is taken while the unit's depth is above its minimum, never more than it holds (less the half step
+  SWMM's change of rate still has to come), and
   holds until set again. A unit at its minimum gives nothing, so no water is made.
 - While any unit is withdrawing, the model steps one routing step at a time (a fixed step of whole seconds), each
   step's rate set as a negative lateral flow.
@@ -416,7 +417,7 @@ Two more sets of models, so the tests aren't only on a model written for them:
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
 | `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
 | `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold. Inputs and indices checked before anything is set. A model SWMM refuses, or a failed `initialize`, leaves SWMM closed. Names outside ASCII, gages sharing a series, long paths, calls before `initialize` |
-| `test_withdrawal.py` | A tank's withdrawal stops at its minimum depth within a step; what was taken is the volume lost, SWMM's own booking of it, and kept out of the outflow; the balance is off by SWMM's error as without it; a withdrawal ends after one step's ramp; a dry unit gives nothing; refusals |
+| `test_withdrawal.py` | A tank's withdrawal stops at its minimum depth within a step; what was taken is the volume lost, SWMM's own booking of it, and kept out of the outflow; the balance is off by SWMM's error as without it; a withdrawal ends after one step's ramp; a dry unit gives nothing; a rate far above what a unit holds gives no more than it has; step by step equals to a time; since a mark; refusals |
 | `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
 
 ## Prior work
