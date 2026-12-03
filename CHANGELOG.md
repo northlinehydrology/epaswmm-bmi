@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- With a variable routing step, a storage unit's own evaporation and seepage (`storage_water__*_volume`) are short of
+  what left it, and `initialize` now warns. SWMM's unit statistics add each step's loss rate times that step; the
+  unit's volume loses the mean of the last step's rate and this one's, as the system's terms book them. 0.2.0's notes
+  called the unit's sum what left; a step-by-step rebuild shows the system's term is
+  (`test_what_left_the_storage_units_is_the_systems_term`). With a fixed step they are equal.
+
 ## 0.2.0 (2026-12-02)
 
 It refuses some calls 0.1.0 accepted: a negative inflow, a `get_value` array that isn't float64 of the

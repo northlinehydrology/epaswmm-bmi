@@ -48,6 +48,17 @@ def _tokens(line: str) -> list[str]:
     return out
 
 
+def variable_step(sections: dict[str, list[list[str]]]) -> bool:
+    """Whether SWMM routes with a variable step: dynamic wave with VARIABLE_STEP above 0 (dynwave.c,
+    dynwave_getRoutingStep; SWMM's default is 0, a fixed step)."""
+    opts = {row[0].upper(): row[1] for row in sections.get("OPTIONS", []) if len(row) >= 2}
+    try:
+        courant = float(opts.get("VARIABLE_STEP", "0"))
+    except ValueError:
+        return False
+    return opts.get("FLOW_ROUTING", "KINWAVE").upper() == "DYNWAVE" and courant > 0.0
+
+
 def pollutant_units(sections: dict[str, list[list[str]]]) -> dict[str, str]:
     """Pollutant name -> concentration units (MG/L, UG/L or #/L)."""
     out = {}

@@ -86,16 +86,27 @@ The objects' volumes add up to the system's terms, with these exceptions. Each i
 - **Flooding.** A node's flooded volume (`NodeStats.volFlooded`) is summed as overflow times step, at each step's
   end. The system's flooding loss is a trapezoid. Over a run they agree to a few parts per million. With street
   inlets, flooded water re-enters the system, so the nodes count flooding the system never loses.
-- **Storage losses.** A storage unit's evaporation and seepage (`StorageStats`) are the volumes each step took
-  from it, summed. The system's terms convert the same volumes to rates and integrate them as trapezoids across
-  steps of different lengths. With a fixed routing step the two agree exactly. With a variable step they don't: in
-  Basin Ledger's synthetic campus, a pond draining its starting water had 59.2 m3 of seepage by its own steps and
-  61.2 m3 in the system's term, 3.3% apart. In the test campus with `VARIABLE_STEP 0.75`, the pond's seepage was
-  69.8 m3 by its own steps and 75.4 m3 in the system's term, 7.4% apart, and its evaporation 0.013% apart
-  (`test_storage_losses_against_the_system` holds both gaps, and exact agreement with a fixed step). Which of the
-  two is the water that left isn't settled: over that run the system's routing balance is off 1.2 m3 with its own
-  terms and 4.3 m3 with the unit's sums in their place. The wrapper reports the unit's sums. Where a pond's losses
-  matter, a fixed routing step makes the two agree.
+- **Storage losses.** SWMM computes a storage unit's evaporation and seepage rates, L, once per routing step
+  (node.c, `storage_getLosses`), and three things integrate them:
+  - the unit's own statistics (`StorageStats`, what `storage_water__*_volume` reads) add L[k] dt[k], each step's
+    rate times that step;
+  - the unit's volume, under dynamic wave, changes by the mean of the last step's net inflow and this one's, losses
+    included (dynwave.c, `dV = 0.5 * (oldNetInflow + newNetInflow) * dt`), so it loses 0.5 (L[k-1] + L[k]) dt[k];
+  - the system's terms book each step's rate half over that step and half over the next (routing.c,
+    `massbal_updateRoutingTotals(routingStep/2.)` at both ends of `routing_execute`), which sums to the same as the
+    volume's, step for step.
+
+  With a fixed step all three are equal. With a variable step the unit's own sum is not what left: in the test
+  campus with `VARIABLE_STEP 0.75`, the pond's seepage was 69.8 m3 by its own sum and 75.4 m3 by the system's term,
+  7.4% apart, and its evaporation 0.013% apart; in Basin Ledger's synthetic campus 59.2 and 61.2 m3, 3.3% apart.
+  Rebuilding the volume's loss step by step gives the system's term to 1e-9
+  (`test_what_left_the_storage_units_is_the_systems_term`), and with the system's terms the routing balance is off
+  only SWMM's own error (−1.2 m3 over the run), against +4.3 m3 with the unit's sum in its place.
+  `test_storage_losses_against_the_system` pins the gap. The system's terms are what left; they also hold conduits'
+  evaporation (open channels) and seepage (`[LOSSES]`), so they can't be split back into units. swmm-toolkit shows no
+  single step inside `swmm_stride`, so the wrapper can't rebuild a unit's loss under `update_until`: with a variable
+  step a unit's own losses are short, and `initialize` warns. Where they matter (a pond's seepage to an aquifer
+  model), route with a fixed step.
 - **Outflow.** The outfalls' volumes sum to no more than the system's outflow. SWMM also counts water leaving at a
   node with nowhere to send it.
 

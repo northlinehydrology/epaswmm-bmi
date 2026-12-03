@@ -259,6 +259,17 @@ class SwmmBmi(Bmi):
                 stacklevel=4,
             )
 
+        if self._storages and _inp.variable_step(self._sections):
+            warnings.warn(
+                f"{self.inp_path.name} routes with a variable step, so its storage units' own evaporation and "
+                "seepage (storage_water__evaporation_volume, storage_water__exfiltration_volume) aren't what left "
+                "them: SWMM sums each step's loss rate times that step, while a unit's volume loses the mean of the "
+                "last step's rate and this one's. The system's terms (drainage_system_water__evaporation_volume, "
+                "drainage_system_water__exfiltration_volume) are what left. Use a fixed routing step where a unit's "
+                "own losses matter (docs/swmm-notes.md, Storage losses)",
+                stacklevel=4,
+            )
+
         for first, others, series in _inp.shared_rain_series(self._sections):
             warnings.warn(
                 f"{self.inp_path.name}: rain gages {', '.join([first, *others])} read the same time series "
