@@ -43,6 +43,10 @@ SUFFIXES = (SINCE_START, SINCE_MARK, LAST_UPDATE)
 
 INPUT_INFLOW = "node_water__external_inflow_volume_flow_rate"
 INPUT_RAIN = "rain_gage_water__precipitation_leq-volume_flux"
+# a storage unit's withdrawal (docs/swmm-notes.md, Withdrawals from a storage unit): the rate asked (m3 s-1), taken
+# only while the unit is above its minimum depth (m)
+INPUT_WITHDRAWAL = "storage_water__withdrawal_volume_flow_rate"
+INPUT_FLOOR = "storage_water__withdrawal_minimum_depth"
 
 _active: "SwmmBmi | None" = None
 
@@ -186,6 +190,11 @@ class SwmmBmi(Bmi):
         self._route_step = float(S.simulation_get_parameter(E.SimSetting.ROUTE_STEP))
         self._inflow = np.zeros(self._n[GRID_NODE])
         self._inflow_set = np.zeros(self._n[GRID_NODE], dtype=bool)
+        nst = self._n[GRID_STORAGE]
+        self._wd_asked = np.zeros(nst)     # the rate asked of each storage unit, m3 s-1
+        self._wd_floor = np.zeros(nst)     # its minimum depth, m
+        self._wd_now = np.zeros(nst)       # the rate taken over the step just run, m3 s-1
+        self._withdrawn = np.zeros(nst)    # taken since the start, m3
         self._rain = np.zeros(self._n[GRID_GAGE])
         self._rain_set = np.zeros(self._n[GRID_GAGE], dtype=bool)
         self._define_vars()
@@ -358,6 +367,8 @@ class SwmmBmi(Bmi):
 
         v["storage_water__volume"] = _Var(GRID_STORAGE, "m3", node(N.VOLUME, u.volume, self._storages))
         v["storage_water__depth"] = _Var(GRID_STORAGE, "m", node(N.DEPTH, u.length, self._storages))
+        v[INPUT_WITHDRAWAL] = _Var(GRID_STORAGE, "m3 s-1", lambda: self._wd_asked.copy())
+        v[INPUT_FLOOR] = _Var(GRID_STORAGE, "m", lambda: self._wd_floor.copy())
 
         def rain():
             # a set value is held until set again; elsewhere, the gage's rain at the last runoff step
@@ -386,6 +397,8 @@ class SwmmBmi(Bmi):
             ("sub.runoff", GRID_SUBCATCH, "subcatchment_water__runoff_volume", "m3"),
             ("node.total", GRID_NODE, "node_water__total_inflow_volume", "m3"),
             ("out.volume", GRID_OUTFALL, "outfall_water__outflow_volume", "m3"),
+            ("stor.withdrawn", GRID_STORAGE, "storage_water__withdrawal_volume", "m3"),
+            ("sys.withdrawn", GRID_SYSTEM, "drainage_system_water__withdrawal_volume", "m3"),
         ]
         if self._has_node_stats:
             cum += [
@@ -466,6 +479,8 @@ class SwmmBmi(Bmi):
         total = np.array([u.volume(S.node_get_total_inflow(i)) for i in range(nn)])
         snap["node.total"] = total
         snap["out.volume"] = total[self._outfalls]
+        snap["stor.withdrawn"] = self._withdrawn.copy()
+        snap["sys.withdrawn"] = np.array([self._withdrawn.sum()])
         if self._has_node_stats:
             ns = [S.node_get_stats(i) for i in range(nn)]
             snap["node.lateral"] = np.array([u.volume(s.totLatFlow) for s in ns])
@@ -476,6 +491,9 @@ class SwmmBmi(Bmi):
         rt = S.system_get_routing_totals()
         for key, _ in _ROUTING_TERMS:
             snap[f"sys.{key}"] = np.array([u.volume(getattr(rt, key))])
+        # SWMM books a negative lateral flow as the system's outflow (massbal.c); the withdrawals are taken out of it
+        # and booked as their own term, so the outflow is what left through the outfalls
+        snap["sys.outflow"] = snap["sys.outflow"] - self._withdrawn.sum()
         snap["sys.storage"] = np.array([u.internal_volume(rt.finalStorage)])
         snap["sys.initStorage"] = np.array([u.internal_volume(rt.initStorage)])
         snap["sys.pctError"] = np.array([rt.pctError])
@@ -540,11 +558,13 @@ class SwmmBmi(Bmi):
         rout = {name: g(f"sys.{key}") for key, name in _ROUTING_TERMS}
         rout["initial_stored"] = float(n["sys.initStorage"][0])
         rout["final_stored"] = float(n["sys.storage"][0])
+        # what the storage units' withdrawals took, out of SWMM's outflow (where it books them) and booked apart
+        rout["withdrawal"] = g("sys.withdrawn")
         rout["residual"] = (
             rout["dry_weather_inflow"] + rout["wet_weather_inflow"] + rout["groundwater_inflow"]
             + rout["rdii_inflow"] + rout["external_inflow"] + rout["initial_stored"]
             - rout["outflow"] - rout["flooding"] - rout["evaporation"] - rout["exfiltration"]
-            - rout["final_stored"]
+            - rout["withdrawal"] - rout["final_stored"]
         )
         rout["swmm_error_pct"] = float(n["sys.pctError"][0])
         return {"land_surface": surf, "drainage_system": rout}
@@ -557,6 +577,9 @@ class SwmmBmi(Bmi):
             raise RuntimeError("the run has reached its end")
         if self._track_last_update:
             self._before = self._now()
+        if self._withdrawing():
+            self._withdrawal_step(self._route_step)
+            return
         days = S.swmm_step()
         self._advance(days)
 
@@ -588,11 +611,42 @@ class SwmmBmi(Bmi):
             raise ValueError(f"update_until moves in whole seconds; {stride} s from now isn't one")
         if self._track_last_update:
             self._before = self._now()
-        days = S.swmm_stride(int(n))
-        self._advance(days)
+        if self._withdrawing():  # a routing step at a time, each unit's withdrawal held to what it has
+            while time - self._t > 1e-6:
+                self._withdrawal_step(min(self._route_step, time - self._t))
+        else:
+            days = S.swmm_stride(int(n))
+            self._advance(days)
         if abs(self._t - time) > 1e-3:
             raise RuntimeError(f"SWMM stopped at {self._t} s, not {time} s")
         self._t = float(time)
+
+    # ------------------------------------------------------------ withdrawals
+    def _withdrawing(self) -> bool:
+        return bool(np.any(self._wd_asked > 0) or np.any(self._wd_now > 0))
+
+    def _withdrawal_step(self, dt: float) -> None:
+        """One routing step with the storage units' withdrawals (docs/swmm-notes.md, Withdrawals from a storage
+        unit): each unit's rate is what was asked while its depth is above its minimum, never more than it holds over
+        the step, set as a negative lateral inflow; what it took is booked as SWMM moves its volume, the mean of the
+        last step's rate and this one's times the step."""
+        u = self.units
+        q = np.zeros_like(self._wd_asked)
+        for k, i in enumerate(self._storages):
+            if self._wd_asked[k] > 0:
+                depth = u.length(S.node_get_result(i, E.NodeResult.DEPTH))
+                if depth > self._wd_floor[k]:
+                    volume = u.volume(S.node_get_result(i, E.NodeResult.VOLUME))
+                    q[k] = min(self._wd_asked[k], volume / dt)
+            if q[k] != self._wd_now[k]:
+                S.node_set_total_inflow(int(i), u.to_flow(-float(q[k])))
+        n = int(round(dt))
+        if abs(dt - n) > 1e-6 or n < 1:
+            raise RuntimeError(f"a withdrawal step of {dt} s: SWMM strides whole seconds")
+        days = S.swmm_stride(n)
+        self._withdrawn += 0.5 * (self._wd_now + q) * dt
+        self._wd_now = q
+        self._advance(days)
 
     def _advance(self, days: float) -> None:
         self._t = self._end if days <= 0.0 else days * 86400.0
@@ -655,7 +709,7 @@ class SwmmBmi(Bmi):
         return tuple(self._vars)
 
     def get_input_var_names(self) -> tuple[str, ...]:
-        return tuple(n for n in (INPUT_INFLOW, INPUT_RAIN) if n in self._vars)
+        return tuple(n for n in (INPUT_INFLOW, INPUT_RAIN, INPUT_WITHDRAWAL, INPUT_FLOOR) if n in self._vars)
 
     def get_input_item_count(self) -> int:
         return len(self.get_input_var_names())
@@ -747,6 +801,10 @@ class SwmmBmi(Bmi):
         ``node_water__lateral_inflow_volume*``.
         ``rain_gage_water__precipitation_leq-volume_flux`` (m s-1) replaces the
         gage's own rain from then on, for the rest of the run.
+        ``storage_water__withdrawal_volume_flow_rate`` (m3 s-1) is taken from a
+        storage unit while it is above ``storage_water__withdrawal_minimum_depth``
+        (m), stepped a routing step at a time; read back what it took with
+        ``storage_water__withdrawal_volume*`` (docs/swmm-notes.md).
         """
         self._check_open()
         if name not in self.get_input_var_names():
@@ -765,7 +823,28 @@ class SwmmBmi(Bmi):
             raise ValueError(f"{name}: inflow can't be negative")
         if name == INPUT_RAIN and np.any(src < 0):
             raise ValueError(f"{name}: rain can't be negative")
-        if name == INPUT_INFLOW:
+        if name in (INPUT_WITHDRAWAL, INPUT_FLOOR) and np.any(src < 0):
+            raise ValueError(f"{name}: can't be negative")
+        if name == INPUT_WITHDRAWAL and np.any(src > 0):
+            if _inp.variable_step(self._sections) or abs(self._route_step - round(self._route_step)) > 1e-9:
+                raise ValueError(f"{name}: a withdrawal is stepped with SWMM's routing step, which must be fixed "
+                                 "(VARIABLE_STEP 0) and whole seconds")
+            busy = [self._ids[GRID_STORAGE][k] for k, q in zip(inds, src)
+                    if q > 0 and self._inflow[self._storages[k]] > 0]
+            if busy:
+                raise ValueError(f"{name}: storage units {busy} have an external inflow set; SWMM books a node's "
+                                 "lateral flow net, so the two can't be told apart")
+        if name == INPUT_INFLOW and np.any(src > 0):
+            busy = [self._ids[GRID_NODE][i] for i, q in zip(inds, src)
+                    if q > 0 and i in self._storages and self._wd_asked[self._storages.index(i)] > 0]
+            if busy:
+                raise ValueError(f"{name}: storage units {busy} have a withdrawal set; SWMM books a node's lateral "
+                                 "flow net, so the two can't be told apart")
+        if name == INPUT_WITHDRAWAL:
+            self._wd_asked[inds] = src
+        elif name == INPUT_FLOOR:
+            self._wd_floor[inds] = src
+        elif name == INPUT_INFLOW:
             for i, q in zip(inds, src):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))
                 self._inflow[i] = q

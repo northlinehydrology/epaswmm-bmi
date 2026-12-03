@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- A withdrawal from a storage unit (`storage_water__withdrawal_volume_flow_rate`, held to what the unit has above
+  `storage_water__withdrawal_minimum_depth`; docs/swmm-notes.md, Withdrawals from a storage unit). While a unit
+  withdraws the model steps a routing step at a time (a fixed step of whole seconds), each step's rate no more than the
+  unit holds and nothing at its minimum depth, so no water is made. What it took is booked as SWMM moves it
+  (`storage_water__withdrawal_volume*`, `drainage_system_water__withdrawal_volume*`) and taken out of the system's
+  outflow, where SWMM books it, so the outflow stays what left through the outfalls and `continuity()` carries it as
+  its own term. A unit can't have an inflow and a withdrawal at once.
+
 ## 0.2.1 (2026-12-02)
 
 - With a variable routing step, a storage unit's own evaporation and seepage (`storage_water__*_volume`) are short of
