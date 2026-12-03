@@ -156,3 +156,42 @@ def test_a_dry_unit_gives_nothing(tank):
     assert v(m, "storage_water__withdrawal_volume")[0] == 0.0
     c = m.continuity()["drainage_system"]
     assert abs(c["residual"]) < 1e-9
+
+
+def test_step_by_step_is_the_same_as_to_a_time(tank):
+    """update() a routing step at a time takes the same water as update_until over the same span."""
+    a = tank()
+    _set(a, INPUT_WITHDRAWAL, 0.002)
+    a.update_until(3600)
+    took_a, vol_a = v(a, "storage_water__withdrawal_volume")[0], v(a, "storage_water__volume")[0]
+    b = tank()
+    _set(b, INPUT_WITHDRAWAL, 0.002)
+    for _ in range(3600 // 15):
+        b.update()
+    assert b.get_current_time() == pytest.approx(3600.0)
+    assert v(b, "storage_water__withdrawal_volume")[0] == pytest.approx(took_a, rel=1e-12)
+    assert v(b, "storage_water__volume")[0] == pytest.approx(vol_a, rel=1e-9)
+
+
+def test_a_rate_above_what_the_unit_holds(tank):
+    """Asked far more than a shallow unit holds with no minimum depth: it never takes more than it has, and no water
+    is made."""
+    m = tank(depth=0.05)                       # about 5 m3 in the tank
+    v0 = v(m, "storage_water__volume")[0]
+    _set(m, INPUT_WITHDRAWAL, 10.0)            # 150 m3 a step asked
+    m.update_until(600)
+    took = v(m, "storage_water__withdrawal_volume")[0]
+    assert 0.0 < took <= v0 * (1 + 2e-4)       # SWMM's own routing error; a cap of V/dt alone gave 7.5 m3 from 5
+    assert v(m, "storage_water__volume")[0] >= -1e-9
+    assert abs(m.continuity()["drainage_system"]["residual"]) < 1e-3 * took
+
+
+def test_withdrawn_since_a_mark(tank):
+    m = tank()
+    _set(m, INPUT_WITHDRAWAL, 0.001)
+    m.update_until(3600)
+    m.mark()
+    m.update_until(7200)
+    since = v(m, "storage_water__withdrawal_volume_since_mark")[0]
+    assert since == pytest.approx(0.001 * 3600, rel=1e-12)
+    assert v(m, "drainage_system_water__withdrawal_volume_since_mark")[0] == since

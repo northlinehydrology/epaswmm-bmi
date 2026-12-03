@@ -82,8 +82,12 @@ on `node_water__external_inflow_volume_flow_rate`. A withdrawal from a storage u
 (`storage_water__withdrawal_volume_flow_rate`, with `storage_water__withdrawal_minimum_depth`), taken step by step:
 
 - **Held to what the unit has.** While any unit withdraws, the wrapper steps one routing step at a time. Before each
-  step it reads the unit's depth and volume. Above the minimum depth the rate is what was asked, never more than the
-  volume over the step; at or below it, nothing. It sets that rate as the node's negative lateral flow. A unit stops
+  step it reads the unit's depth and volume. Above the minimum depth the rate is what was asked, held to the volume less
+  the last rate's half step still to come, leaving its own half step in the unit (V/dt - q_last/2); at or below it,
+  nothing. A first cap of V/dt alone let a unit asked far more than it held give 7.5 m3 from 5 (the ramp out of the
+  capped rate took water that wasn't there); found in the 0.3.0 hardening pass, it now gives 5.0000 m3 of the
+  4.9994 SWMM holds, within SWMM's own routing error (1e-4). It sets that rate as the node's negative lateral flow.
+  A unit stops
   at its minimum, short by at most one step's water: in a 100 m2 tank at 0.001 m3/s and 15 s steps, 0.00015 m. A
   minimum above zero keeps the unit off dry, where SWMM would make the water. A unit with nothing to give gives
   nothing, and the balance closes to the digit.

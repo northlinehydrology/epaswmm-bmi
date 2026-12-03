@@ -627,9 +627,11 @@ class SwmmBmi(Bmi):
 
     def _withdrawal_step(self, dt: float) -> None:
         """One routing step with the storage units' withdrawals (docs/swmm-notes.md, Withdrawals from a storage
-        unit): each unit's rate is what was asked while its depth is above its minimum, never more than it holds over
-        the step, set as a negative lateral inflow; what it took is booked as SWMM moves its volume, the mean of the
-        last step's rate and this one's times the step."""
+        unit): each unit's rate is what was asked while its depth is above its minimum, set as a negative lateral
+        inflow; what it took is booked as SWMM moves its volume, the mean of the last step's rate and this one's times
+        the step. So a rate is held to what the unit holds less the last rate's half step still to come, and leaves
+        its own half step in the unit: V/dt - q_last/2, never below zero (a unit can then always afford the ramp
+        out, and never gives water it doesn't hold)."""
         u = self.units
         q = np.zeros_like(self._wd_asked)
         for k, i in enumerate(self._storages):
@@ -637,7 +639,7 @@ class SwmmBmi(Bmi):
                 depth = u.length(S.node_get_result(i, E.NodeResult.DEPTH))
                 if depth > self._wd_floor[k]:
                     volume = u.volume(S.node_get_result(i, E.NodeResult.VOLUME))
-                    q[k] = min(self._wd_asked[k], volume / dt)
+                    q[k] = min(self._wd_asked[k], max(0.0, volume / dt - 0.5 * self._wd_now[k]))
             if q[k] != self._wd_now[k]:
                 S.node_set_total_inflow(int(i), u.to_flow(-float(q[k])))
         n = int(round(dt))
