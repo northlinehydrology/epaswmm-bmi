@@ -3,6 +3,7 @@
 [![PyPI](https://img.shields.io/pypi/v/epaswmm-bmi)](https://pypi.org/project/epaswmm-bmi/)
 [![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.24705699.svg)](https://doi.org/10.5281/zenodo.24705699)
 [![test](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml/badge.svg)](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/test.yml)
+[![nightly](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/nightly.yml/badge.svg)](https://github.com/northlinehydrology/epaswmm-bmi/actions/workflows/nightly.yml)
 
 A Basic Model Interface ([BMI 2.0](https://bmi.readthedocs.io), CSDMS) for EPA SWMM 5, the Storm Water Management
 Model. It runs on [swmm-toolkit](https://github.com/pyswmm/swmm-python)'s solver, the one
@@ -377,12 +378,13 @@ It also proposes a demo on a campus in the Plaster Creek example. Nothing has be
 uv run pytest
 ```
 
-CI (`.github/workflows/test.yml`) runs on Ubuntu, macOS 15 and Windows:
+CI runs on Ubuntu, macOS 15 and Windows:
 
-- on every push: the suite, CSDMS's BMI conformance tests on the campus in U.S. and SI units and on each public
-  model, the examples, and the wheel installed alone into a new environment and run against the suite;
-- nightly: the newest release of every dependency on Python 3.11 and 3.14, and the newest swmm-toolkit past the
-  pin, as an early warning.
+- on every push (`.github/workflows/test.yml`): the suite, CSDMS's BMI conformance tests on the campus in U.S. and
+  SI units and on each public model, the examples, and the wheel installed alone into a new environment and run
+  against the suite;
+- nightly (`.github/workflows/nightly.yml`): every push check again on uv.lock's dependencies, the newest release of
+  every dependency on Python 3.11 and 3.14, and the newest swmm-toolkit past the pin, as an early warning.
 
 The conformance run (`tools/bmi_conformance.py`) is bmi-tester's stages 1 to 3 (938 checks), less three that
 don't know BMI 2.0's `points` grid type.
