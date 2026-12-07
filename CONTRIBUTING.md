@@ -44,7 +44,8 @@ uv run pytest                              # a few seconds
 uv run python tools/check_wheel.py         # the wheel, installed alone, against the suite
 ```
 
-CI runs the same on Linux, macOS and Windows (`.github/workflows/test.yml`).
+CI runs the same on Linux, macOS and Windows (`.github/workflows/test.yml`); the nightly checks are in
+`.github/workflows/nightly.yml`.
 
 ## Releasing
 
