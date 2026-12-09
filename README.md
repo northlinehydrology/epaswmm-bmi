@@ -242,6 +242,9 @@ coordinates, or NaN where it has none.
 | `subcatchment_water__evaporation_volume_flux` | 0 | m s-1 |
 | `subcatchment_water__infiltration_volume_flux` | 0 | m s-1 |
 | `subcatchment_water__runon_volume_flow_rate`, `..._runoff_volume_flow_rate` | 0 | m3 s-1 |
+| `subcatchment_aquifer_water_table__elevation` (NaN without an aquifer) | 0 | m |
+| `subcatchment_aquifer_water__volume` (water held in the aquifer) | 0 | m3 |
+| `subcatchment_aquifer_water__deep_percolation_volume_flux` (input), `subcatchment_aquifer_bottom__leakance` (input), `subcatchment_aquifer_bottom_water__hydraulic_head` (input) | 0 | m s-1, s-1, m |
 | `node_water__depth`, `node_water__hydraulic_head` | 1 | m |
 | `node_water__volume` | 1 | m3 |
 | `node_water__total_inflow_volume_flow_rate`, `..._lateral_inflow_...`, `..._outflow_...`, `..._flooding_volume_flow_rate` | 1 | m3 s-1 |
@@ -265,6 +268,7 @@ coordinates, or NaN where it has none.
 | Variable | Grid | Units |
 |---|---|---|
 | `subcatchment_water__{precipitation,runon,evaporation,infiltration,runoff}_volume` | 0 | m3 |
+| `subcatchment_aquifer_water__{deep_percolation,lateral_outflow}_volume` (0 without an aquifer) | 0 | m3 |
 | `node_water__{total_inflow,lateral_inflow,flooding}_volume` | 1 | m3 |
 | `outfall_water__outflow_volume` | 2 | m3 |
 | `subcatchment_water_<pollutant>__washoff_mass` | 0 | kg (count) |
@@ -282,7 +286,19 @@ coordinates, or NaN where it has none.
 - the residual those terms leave;
 - SWMM's own error percentage.
 
-The tests check that the residual over the inflow is SWMM's error, to 1e-9.
+The tests check that the residual over the inflow is SWMM's error, to 1e-9. A model with aquifers adds their
+continuity (`aquifers`: infiltration, upper and lower zone evaporation, deep percolation, lateral outflow, the
+initial and final stored water, and the residual).
+
+**Aquifers.** The aquifer variables are offered where a model has `[GROUNDWATER]` and swmm-toolkit is 0.17.0 on
+Linux or macOS. They are read and set through SWMM's internal symbols, which no public API reaches
+([docs/swmm-notes.md](docs/swmm-notes.md), Aquifers). Setting any of the three deep percolation inputs replaces that
+aquifer's deep percolation for the rest of the run with
+
+    flux + leakance x (water table - head)    (m s-1, positive down)
+
+which SWMM computes and books at each runoff step. A head above the water table sends water up into the aquifer.
+Read back what SWMM booked with `subcatchment_aquifer_water__deep_percolation_volume*`.
 
 ## Performance
 
@@ -323,9 +339,14 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
 - **Cut steps.** With a variable routing step, or a fixed one that doesn't divide the interval, cutting the last step
   at the target makes a slightly different run of the same model than an uncut one. With a fixed step that divides
   the day, it's the same run, bit for bit.
-- **No groundwater state.** SWMM's aquifer (water table, deep percolation, per-subcatchment groundwater flow) can't
-  be read or set through any of SWMM's Python APIs. See [docs/groundwater-hooks.md](docs/groundwater-hooks.md) for
-  what exists and what a patch would be.
+- **Aquifers through SWMM's internals.** No public API reads or sets SWMM's aquifers. The wrapper reads its structs
+  with ctypes, copied from SWMM 5.2.4, and checks them against the API each time a model opens. So the aquifer
+  variables need swmm-toolkit 0.17.0 exactly, and aren't offered on Windows, whose `swmm5.dll` exports only the API.
+  See [docs/groundwater-hooks.md](docs/groundwater-hooks.md).
+- **Upward exchange stops below the surface.** An upward deep flux tapers to nothing 0.15 m below the surface [A]:
+  SWMM's upper zone, thinner than that, makes water. A fast fill still makes some, during the fill: 0.4% of the
+  exchange at a leakance of 1e-6 s-1, 39% at 1e-5 s-1 (35 m a day upward). `continuity()["aquifers"]["residual"]`
+  shows it.
 - **Pinned.** Tied to swmm-toolkit 0.17.x. Some of SWMM's totals come back from the toolkit unconverted, and the
   wrapper relies on knowing which.
 - **Models without links.** SWMM keeps no node, outfall or storage statistics for them, and swmm-toolkit's calls

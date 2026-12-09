@@ -22,8 +22,9 @@ from bmipy import Bmi
 from swmm.toolkit import shared_enum as E
 from swmm.toolkit import solver as S
 
+from . import groundwater as _gw
 from . import inp as _inp
-from .units import CONC_SI_UNITS, FLOW_UNITS, LOAD_SI_UNITS, Units
+from .units import CONC_SI_UNITS, FLOW_UNITS, FT, LOAD_SI_UNITS, Units
 
 GRID_SUBCATCH, GRID_NODE, GRID_OUTFALL, GRID_STORAGE, GRID_GAGE, GRID_LINK, GRID_SYSTEM = range(7)
 _GRID_OBJECTS = {
@@ -47,6 +48,15 @@ INPUT_RAIN = "rain_gage_water__precipitation_leq-volume_flux"
 # only while the unit is above its minimum depth (m)
 INPUT_WITHDRAWAL = "storage_water__withdrawal_volume_flow_rate"
 INPUT_FLOOR = "storage_water__withdrawal_minimum_depth"
+# a subcatchment aquifer's deep percolation (docs/swmm-notes.md, Aquifers): flux + leakance x (water table - head),
+# m s-1, positive down; SWMM computes and books it at each runoff step
+INPUT_DEEP_FLUX = "subcatchment_aquifer_water__deep_percolation_volume_flux"
+INPUT_LEAKANCE = "subcatchment_aquifer_bottom__leakance"
+INPUT_BOTTOM_HEAD = "subcatchment_aquifer_bottom_water__hydraulic_head"
+# an upward deep flux stops this far below the surface (m), tapering from twice as far [A] (SwmmBmi._set_deep)
+UPWARD_STOP_M = 0.15
+_INPUTS = (INPUT_INFLOW, INPUT_RAIN, INPUT_WITHDRAWAL, INPUT_FLOOR, INPUT_DEEP_FLUX, INPUT_LEAKANCE, INPUT_BOTTOM_HEAD)
+_DEEP_INPUTS = (INPUT_DEEP_FLUX, INPUT_LEAKANCE, INPUT_BOTTOM_HEAD)
 
 _active: "SwmmBmi | None" = None
 
@@ -197,11 +207,72 @@ class SwmmBmi(Bmi):
         self._withdrawn = np.zeros(nst)    # taken since the start, m3
         self._rain = np.zeros(self._n[GRID_GAGE])
         self._rain_set = np.zeros(self._n[GRID_GAGE], dtype=bool)
+        self._open_aquifers()
         self._define_vars()
         self._cache = None
         self._start_snap = self._snapshot()
         self._mark_snap = self._start_snap
         self._before = self._start_snap
+
+    def _open_aquifers(self) -> None:
+        """The aquifer hooks (groundwater.py), where the model has aquifers and the hooks load."""
+        self._gw = None
+        nsub = self._n[GRID_SUBCATCH]
+        self._deep = {k: np.zeros(nsub) for k in _DEEP_INPUTS}
+        self._deep[INPUT_BOTTOM_HEAD][:] = np.nan
+        self._deep_set = np.zeros(nsub, dtype=bool)
+        if not self._sections.get("GROUNDWATER"):
+            return
+        if _gw.WHY_NOT:
+            warnings.warn(
+                f"{self.inp_path.name} has aquifers, but their variables aren't offered: {_gw.WHY_NOT}",
+                stacklevel=5,
+            )
+            return
+        areas = [self.units.area_internal(S.subcatch_get_parameter(i, E.SubcatchProperty.AREA)) for i in range(nsub)]
+        self._gw = _gw.Hooks(self._ids[GRID_SUBCATCH], areas)
+        self._gw_idx = np.array(self._gw.indices(), dtype=np.intp)
+        self._gw_bottom = np.full(nsub, np.nan)
+        for j in self._gw_idx:
+            self._gw_bottom[j] = self._gw.gw(int(j)).bottomElev * FT
+
+    def _water_table(self) -> np.ndarray:
+        out = np.full(self._n[GRID_SUBCATCH], np.nan)
+        for j in self._gw_idx:
+            out[j] = self._gw.state(int(j))[1] * FT
+        return out
+
+    def _aquifer_volume(self) -> np.ndarray:
+        out = np.zeros(self._n[GRID_SUBCATCH])
+        for j in self._gw_idx:
+            out[j] = self.units.internal_volume(self._gw.volume(int(j)) * self._gw.area(int(j)))
+        return out
+
+    def _set_deep(self, inds: np.ndarray) -> None:
+        """Write each subcatchment's deep percolation as SWMM's DEEP expression, in its user units:
+        q = flux + leakance x (water table - head), with HGW the water table's height above the aquifer's bottom.
+
+        An upward q tapers to 0 as the water table rises from 2 UPWARD_STOP_M to UPWARD_STOP_M below the surface
+        (HGS): with the upper zone thinner than that, SWMM's clamps on its moisture make water (gwater.c: evaporation
+        from a zone millimetres thick drives its moisture below the wilting point, which is then reset). The taper is
+        smooth, so SWMM's adaptive integration of the zones follows it within a step."""
+        u = self.units
+        per_m = u.to_length(1.0)                      # user length per m
+        for j in inds:
+            j = int(j)
+            q0, k, h = (float(self._deep[n][j]) for n in _DEEP_INPUTS)
+            if k > 0.0 and not math.isfinite(h):
+                raise ValueError(f"{INPUT_LEAKANCE}: subcatchment {self._ids[GRID_SUBCATCH][j]!r} has a leakance "
+                                 f"but no {INPUT_BOTTOM_HEAD}; set the head first")
+            a = u.to_rain_rate(q0 - (k * (h - self._gw_bottom[j]) if k > 0.0 else 0.0))
+            b = u.to_rain_rate(k) / per_m             # user rain rate per user length
+            e = f"({_num(a)} + {_num(b)} * HGW)"
+            d = _num(u.to_length(UPWARD_STOP_M))
+            r = f"((HGS - HGW - {d}) / {d})"              # 1 at 2 d below the surface, 0 at d
+            room = f"({r} * STEP({r}) - ({r} - 1) * STEP({r} - 1))"
+            expr = f"{e} * (1 - STEP(0 - {e}) * (1 - {room}))"
+            self._gw.set_deep_expression(self._ids[GRID_SUBCATCH][j], expr)
+            self._deep_set[j] = True
 
     def _swmm_error(self, what: str, err: Exception) -> Exception:
         """swmm-toolkit raises a bare Exception with SWMM's error code ("ERROR 200: one or more errors in input
@@ -344,6 +415,13 @@ class SwmmBmi(Bmi):
         v["subcatchment_water__runon_volume_flow_rate"] = _Var(GRID_SUBCATCH, "m3 s-1", sub(R.RUNON, u.flow))
         v["subcatchment_water__runoff_volume_flow_rate"] = _Var(GRID_SUBCATCH, "m3 s-1", sub(R.RUNOFF, u.flow))
 
+        if self._gw is not None:
+            v["subcatchment_aquifer_water_table__elevation"] = _Var(GRID_SUBCATCH, "m", self._water_table)
+            v["subcatchment_aquifer_water__volume"] = _Var(GRID_SUBCATCH, "m3", self._aquifer_volume)
+            v[INPUT_DEEP_FLUX] = _Var(GRID_SUBCATCH, "m s-1", lambda: self._deep[INPUT_DEEP_FLUX].copy())
+            v[INPUT_LEAKANCE] = _Var(GRID_SUBCATCH, "s-1", lambda: self._deep[INPUT_LEAKANCE].copy())
+            v[INPUT_BOTTOM_HEAD] = _Var(GRID_SUBCATCH, "m", lambda: self._deep[INPUT_BOTTOM_HEAD].copy())
+
         N = E.NodeResult
         v["node_water__depth"] = _Var(GRID_NODE, "m", node(N.DEPTH, u.length))
         v["node_water__hydraulic_head"] = _Var(GRID_NODE, "m", node(N.HEAD, u.length))
@@ -400,6 +478,11 @@ class SwmmBmi(Bmi):
             ("stor.withdrawn", GRID_STORAGE, "storage_water__withdrawal_volume", "m3"),
             ("sys.withdrawn", GRID_SYSTEM, "drainage_system_water__withdrawal_volume", "m3"),
         ]
+        if self._gw is not None:
+            cum += [
+                ("sub.gw.deep", GRID_SUBCATCH, "subcatchment_aquifer_water__deep_percolation_volume", "m3"),
+                ("sub.gw.lat", GRID_SUBCATCH, "subcatchment_aquifer_water__lateral_outflow_volume", "m3"),
+            ]
         if self._has_node_stats:
             cum += [
                 ("node.lateral", GRID_NODE, "node_water__lateral_inflow_volume", "m3"),
@@ -475,6 +558,18 @@ class SwmmBmi(Bmi):
             w = [S.subcatch_get_pollutant(i, E.SubcatchPollutant.TOTAL_LOAD) for i in range(nsub)]
             for p, cu in enumerate(self._conc_units):
                 snap[f"sub.load.{p}"] = np.array([u.subcatchment_load(w[i][p], cu) for i in range(nsub)])
+        if self._gw is not None:
+            deep, lat = np.zeros(nsub), np.zeros(nsub)
+            for j in self._gw_idx:
+                g, a = self._gw.gw(int(j)), self._gw.area(int(j))
+                deep[j] = u.internal_volume(g.stats.deepFlow * a)
+                lat[j] = u.internal_volume(g.stats.latFlow * a)
+            snap["sub.gw.deep"], snap["sub.gw.lat"] = deep, lat
+            t = self._gw.totals()
+            for key in ("infil", "upperEvap", "lowerEvap", "lowerPerc", "gwater"):
+                snap[f"gw.{key}"] = np.array([u.internal_volume(getattr(t, key))])
+            snap["gw.initStorage"] = np.array([u.internal_volume(t.initStorage)])
+            snap["gw.storage"] = np.array([self._aquifer_volume().sum()])
         nn = self._n[GRID_NODE]
         total = np.array([u.volume(S.node_get_total_inflow(i)) for i in range(nn)])
         snap["node.total"] = total
@@ -530,7 +625,8 @@ class SwmmBmi(Bmi):
         self._mark_snap = self._now()
 
     def continuity(self) -> dict[str, dict[str, float]]:
-        """SWMM's runoff and flow routing continuity since the run's start, in m3.
+        """SWMM's runoff, flow routing and (where the model has aquifers) groundwater continuity since the run's
+        start, in m3.
 
         The terms are SWMM's own totals (``system_get_runoff_totals`` and
         ``system_get_routing_totals``), converted exactly. ``residual`` is what
@@ -567,7 +663,20 @@ class SwmmBmi(Bmi):
             - rout["withdrawal"] - rout["final_stored"]
         )
         rout["swmm_error_pct"] = float(n["sys.pctError"][0])
-        return {"land_surface": surf, "drainage_system": rout}
+        out = {"land_surface": surf, "drainage_system": rout}
+        if self._gw is not None:
+            aq = {name: g(f"gw.{key}") for key, name in _GW_TERMS}
+            aq["initial_stored"] = float(n["gw.initStorage"][0])
+            aq["final_stored"] = float(n["gw.storage"][0])
+            aq["residual"] = (
+                aq["infiltration"] + aq["initial_stored"] - aq["upper_evaporation"] - aq["lower_evaporation"]
+                - aq["deep_percolation"] - aq["lateral_outflow"] - aq["final_stored"]
+            )
+            # SWMM's own formula (massbal.c, massbal_getGwaterError); it keeps the value only at the run's end
+            inflow = aq["infiltration"] + aq["initial_stored"]
+            aq["swmm_error_pct"] = 100.0 * aq["residual"] / inflow if inflow > 0.0 else 0.0
+            out["aquifers"] = aq
+        return out
 
     # ------------------------------------------------------------------- time
     def update(self) -> None:
@@ -711,7 +820,7 @@ class SwmmBmi(Bmi):
         return tuple(self._vars)
 
     def get_input_var_names(self) -> tuple[str, ...]:
-        return tuple(n for n in (INPUT_INFLOW, INPUT_RAIN, INPUT_WITHDRAWAL, INPUT_FLOOR) if n in self._vars)
+        return tuple(n for n in _INPUTS if n in self._vars)
 
     def get_input_item_count(self) -> int:
         return len(self.get_input_var_names())
@@ -803,6 +912,12 @@ class SwmmBmi(Bmi):
         ``node_water__lateral_inflow_volume*``.
         ``rain_gage_water__precipitation_leq-volume_flux`` (m s-1) replaces the
         gage's own rain from then on, for the rest of the run.
+        ``subcatchment_aquifer_water__deep_percolation_volume_flux`` (m s-1, positive down),
+        ``subcatchment_aquifer_bottom__leakance`` (s-1) and
+        ``subcatchment_aquifer_bottom_water__hydraulic_head`` (m) replace a subcatchment aquifer's deep percolation,
+        from then on, with flux + leakance x (water table - head), which SWMM computes and books at each runoff
+        step; read back what it booked with ``subcatchment_aquifer_water__deep_percolation_volume*``
+        (docs/swmm-notes.md, Aquifers).
         ``storage_water__withdrawal_volume_flow_rate`` (m3 s-1) is taken from a
         storage unit while it is above ``storage_water__withdrawal_minimum_depth``
         (m), stepped a routing step at a time; read back what it took with
@@ -825,8 +940,12 @@ class SwmmBmi(Bmi):
             raise ValueError(f"{name}: inflow can't be negative")
         if name == INPUT_RAIN and np.any(src < 0):
             raise ValueError(f"{name}: rain can't be negative")
-        if name in (INPUT_WITHDRAWAL, INPUT_FLOOR) and np.any(src < 0):
+        if name in (INPUT_WITHDRAWAL, INPUT_FLOOR, INPUT_LEAKANCE) and np.any(src < 0):
             raise ValueError(f"{name}: can't be negative")
+        if name in (INPUT_DEEP_FLUX, INPUT_LEAKANCE):
+            none = [self._ids[GRID_SUBCATCH][j] for j, x in zip(inds, src) if x != 0 and not self._gw.has[j]]
+            if none:
+                raise ValueError(f"{name}: subcatchments {none} have no aquifer")
         if name == INPUT_WITHDRAWAL and np.any(src > 0):
             if _inp.variable_step(self._sections) or abs(self._route_step - round(self._route_step)) > 1e-9:
                 raise ValueError(f"{name}: a withdrawal is stepped with SWMM's routing step, which must be fixed "
@@ -846,6 +965,15 @@ class SwmmBmi(Bmi):
             self._wd_asked[inds] = src
         elif name == INPUT_FLOOR:
             self._wd_floor[inds] = src
+        elif name in _DEEP_INPUTS:
+            old = self._deep[name][inds].copy()
+            self._deep[name][inds] = src
+            mine = inds[np.array([self._gw.has[j] for j in inds], dtype=bool)] if inds.size else inds
+            try:
+                self._set_deep(mine)
+            except BaseException:
+                self._deep[name][inds] = old
+                raise
         elif name == INPUT_INFLOW:
             for i, q in zip(inds, src):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))
@@ -940,6 +1068,22 @@ _ROUTING_TERMS = (
     ("evapLoss", "evaporation"),
     ("seepLoss", "exfiltration"),
 )
+# SWMM's groundwater totals (attribute, continuity term)
+_GW_TERMS = (
+    ("infil", "infiltration"),
+    ("upperEvap", "upper_evaporation"),
+    ("lowerEvap", "lower_evaporation"),
+    ("lowerPerc", "deep_percolation"),
+    ("gwater", "lateral_outflow"),
+)
+
+
+def _num(x: float) -> str:
+    """A number as SWMM's expression parser reads it: no exponent, a negative one as (0 - x)."""
+    t = f"{abs(x):.15f}".rstrip("0").rstrip(".") or "0"
+    return f"(0 - {t})" if x < 0 else t
+
+
 # SWMM's runoff totals (attribute, variable name)
 _RUNOFF_TERMS = (
     ("rainfall", "precipitation"),

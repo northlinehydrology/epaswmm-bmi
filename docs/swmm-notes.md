@@ -106,6 +106,44 @@ on `node_water__external_inflow_volume_flow_rate`. A withdrawal from a storage u
   can't have an inflow and a withdrawal set at once, since SWMM books a node's lateral flow net. Stepping a step at a
   time costs Python's call per step: the test campus's 60 days took 3.2 s withdrawing against 1.3 s without.
 
+## Aquifers (Dec 9, 2026)
+
+SWMM's aquifers have no getter or setter in swmm-toolkit 0.17.0 (docs/groundwater-hooks.md). Its `libswmm5` exports
+SWMM's internal functions and globals, so `groundwater.py` reads them with ctypes, on copies of SWMM 5.2.4's
+`TSubcatch`, `TGroundwater` and `TGwaterTotals` (`objects.h` at OWA commit `ebbce38`).
+
+- **Guarded.** The hooks load only with swmm-toolkit 0.17.0. On each model opened, every subcatchment's name and area
+  read through the structs must equal the API's, and every aquifer's water table must equal SWMM's own
+  `gwater_getState`, or the model doesn't open. Windows' `swmm5.dll` exports only the API, so there the aquifer
+  variables aren't offered.
+- **What is read.** The water table and stored water (`gwater_getState`, `gwater_getVolume`). Each aquifer's own
+  cumulative deep percolation and lateral outflow (`TGroundwater.stats`, depths over the subcatchment), times its
+  area. The deep percolation sums to SWMM's `GwaterTotals.lowerPerc` to 1e-12, since SWMM adds the same product to
+  both. The lateral outflow per subcatchment is SWMM's new flow times each runoff step. The system's total is the
+  mean of the step's old and new flow, so the two differ by the change in flow over half a step. On the test campus
+  that was 0.2%.
+- **What is set.** The deep percolation, as SWMM's own `DEEP` expression (the `[GWF]` section), rewritten with
+  `gwater_readFlowExpression` whenever an input changes: flux + leakance x (HGW + bottom - head), in the model's user
+  units. SWMM evaluates it inside its integration of the two zones, so the flux follows the water table within a
+  step, caps a downward flux at what the lower zone holds, and books what flowed. A value set at midnight takes effect
+  from the next runoff step. SWMM already computed the step under way, so the first day after a change books a little
+  of the old flux (0.2% on the test campus, with 15-minute dry steps). Pass on what was booked, not what was set.
+- **Upward, near the surface.** SWMM's lower zone rises by the net inflow over the upper zone's moisture deficit.
+  Once the water table is millimetres from the surface, evaporation from the upper zone drives its moisture below the
+  wilting point, which SWMM resets, and water is made. On the test lawn, a head 5 m above the surface at a leakance of
+  1e-6 s-1 filled it to the surface and made 4,244 m3, 15% of the exchange (SWMM's groundwater error, -2.4%). So the
+  upward flux tapers to nothing between 0.30 and 0.15 m below the surface [A]. Water made, over six days:
+
+  | Leakance (s-1) | Head (m) | Exchange (m3, up) | Made (m3) | Share | SWMM's groundwater error |
+  |---|---|---|---|---|---|
+  | 1e-7 | 105 | 14,216 | 4 | 0.03% | -0.002% |
+  | 1e-6 | 105 | 31,916 | 130 | 0.4% | -0.07% |
+  | 1e-5 | 150 | 23,401 | 9,193 | 39% | -5.3% |
+
+  At 1e-5 s-1 the flux is about 4e-4 m s-1 (35 m a day). The fill overshoots the taper on the first day and makes
+  the water then. After that the aquifer holds steady and makes nothing. A coupling with leakances that high needs a
+  shorter exchange than a day, or a thicker upper zone. The aquifers' residual in `continuity()` shows what was made.
+
 ## Per-object totals against the system's
 
 The objects' volumes add up to the system's terms, with these exceptions. Each is SWMM's own bookkeeping, held by

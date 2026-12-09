@@ -14,7 +14,7 @@ from epaswmm_bmi import bmi as bmimod
 from epaswmm_bmi import inp as inpmod
 from epaswmm_bmi.bmi import GRID_GAGE, GRID_NODE, GRID_OUTFALL, GRID_STORAGE, GRID_SUBCATCH, GRID_SYSTEM
 
-from conftest import value
+from conftest import finite, value
 from models import campus_inp, write_campus
 
 
@@ -28,7 +28,7 @@ def test_every_variable_reads(run):
         g = m.get_var_grid(n)
         v = value(m, n)
         assert v.shape == (m.get_grid_size(g),), n
-        assert np.all(np.isfinite(v)), n
+        assert finite(m, n, v), n
         assert m.get_var_units(n), n
         assert m.get_var_type(n) == "float64"
         assert m.get_var_nbytes(n) == 8 * v.size
@@ -297,7 +297,7 @@ def test_initialize_again_on_another_model(tmp_path):
         assert m.get_output_var_names() == want
         m.update_until(3600)
         for n in m.get_output_var_names():
-            assert np.all(np.isfinite(value(m, n))), n
+            assert finite(m, n, value(m, n)), n
     finally:
         m.finalize()
 

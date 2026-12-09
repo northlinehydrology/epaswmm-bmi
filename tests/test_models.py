@@ -25,7 +25,7 @@ import pytest
 from epaswmm_bmi import SwmmBmi
 from epaswmm_bmi.units import FT3
 
-from conftest import report_continuity
+from conftest import finite, report_continuity
 from models import write_features
 
 DATA = Path(__file__).parent / "data"
@@ -97,6 +97,7 @@ def _run(path: Path):
         out["totals"] = {n: _value(m, n.removesuffix("_since_mark")) for n in since}
         out["values"] = {n: _value(m, n) for n in m.get_output_var_names()
                          if not n.endswith(("_since_mark", "_last_update"))}
+        out["finite"] = {n: finite(m, n, v) for n, v in out["values"].items()}
         out["continuity"] = m.continuity()
         out["area_ft2"] = m._total_area_ft2
         out["outfalls"] = m.object_ids(2)
@@ -163,8 +164,8 @@ def test_daily_volumes_sum_to_the_run(model_path):
     assert out["days"] >= 1
     for n, s in out["sums"].items():
         np.testing.assert_allclose(s, out["totals"][n], rtol=1e-12, atol=1e-9, err_msg=n)
-    for n, v in out["values"].items():
-        assert np.all(np.isfinite(v)), n
+    for n, ok in out["finite"].items():
+        assert ok, n
 
 
 def test_objects_add_up_to_the_system(model_path):
