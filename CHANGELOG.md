@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-09)
 
 - SWMM's aquifers, read and set during the run (docs/swmm-notes.md, Aquifers), on swmm-toolkit 0.17.0 on Linux and
   macOS. Each subcatchment's water table (`subcatchment_aquifer_water_table__elevation`) and stored water
