@@ -1,6 +1,7 @@
 # Groundwater hooks in SWMM's Python APIs
 
-*November 30, 2026. Findings only. No patch was built.*
+*November 30, 2026. Findings only. No patch was built. Since Dec 9, 2026 the wrapper uses the ctypes routes below for
+reading the aquifers and setting their deep percolation (docs/swmm-notes.md, Aquifers).*
 
 ## The question
 

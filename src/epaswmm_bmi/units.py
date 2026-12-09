@@ -176,6 +176,10 @@ class Units:
         """m3 s-1 -> the model's FLOW_UNITS (so that SWMM holds exactly q_si)."""
         return q_si / FT3 * _QCF[self.flow_units]
 
+    def to_length(self, x_si):
+        """m -> ft or m."""
+        return x_si / FT * self._ucf("LENGTH")
+
     def to_rain_rate(self, r_si):
         """m s-1 -> in/hr or mm/hr."""
         return r_si / FT * self._ucf("RAINFALL")

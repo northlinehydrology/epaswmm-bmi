@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- SWMM's aquifers, read and set during the run (docs/swmm-notes.md, Aquifers), on swmm-toolkit 0.17.0 on Linux and
+  macOS. Each subcatchment's water table (`subcatchment_aquifer_water_table__elevation`) and stored water
+  (`subcatchment_aquifer_water__volume`). Its deep percolation and lateral outflow as volumes
+  (`subcatchment_aquifer_water__{deep_percolation,lateral_outflow}_volume*`); the deep percolation sums to SWMM's
+  groundwater total to 1e-12. The aquifers' continuity is in `continuity()`. A deep percolation is set as flux +
+  leakance x (water table - head) (`subcatchment_aquifer_water__deep_percolation_volume_flux`,
+  `subcatchment_aquifer_bottom__leakance`, `subcatchment_aquifer_bottom_water__hydraulic_head`), positive down or up,
+  computed and booked by SWMM at each runoff step. An upward flux tapers to nothing 0.15 m below the surface [A],
+  where SWMM's thin upper zone makes water. The hooks read SWMM's internal structs, checked against the API on every
+  model opened. They aren't offered with another swmm-toolkit version, or on Windows.
+
 ## 0.3.0 (2026-12-03)
 
 - A withdrawal from a storage unit (`storage_water__withdrawal_volume_flow_rate`, held to what the unit has above

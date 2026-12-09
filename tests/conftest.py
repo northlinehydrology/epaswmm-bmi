@@ -32,6 +32,20 @@ def run(tmp_path):
         m.finalize()
 
 
+# NaN where a subcatchment has no aquifer (the water table), or until set (the head under an aquifer)
+NAN_WITHOUT_AQUIFER = ("subcatchment_aquifer_water_table__elevation",)
+NAN_UNTIL_SET = ("subcatchment_aquifer_bottom_water__hydraulic_head",)
+
+
+def finite(m: SwmmBmi, name: str, v: np.ndarray) -> bool:
+    """A variable's values are all numbers, but for the aquifer variables that are NaN by design."""
+    if name in NAN_UNTIL_SET:
+        return True
+    if name in NAN_WITHOUT_AQUIFER:
+        return bool(np.all(np.isfinite(v) == np.array(m._gw.has)))
+    return bool(np.all(np.isfinite(v)))
+
+
 def value(m: SwmmBmi, name: str) -> np.ndarray:
     out = np.empty(m.get_grid_size(m.get_var_grid(name)))
     return m.get_value(name, out)
