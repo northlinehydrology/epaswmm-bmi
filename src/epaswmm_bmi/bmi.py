@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import os
 import re
 import sys
 import tomllib
@@ -22,6 +23,7 @@ from bmipy import Bmi
 from swmm.toolkit import shared_enum as E
 from swmm.toolkit import solver as S
 
+from . import added as _add
 from . import groundwater as _gw
 from . import inp as _inp
 from .units import CONC_SI_UNITS, FLOW_UNITS, FT, LOAD_SI_UNITS, Units
@@ -55,7 +57,11 @@ INPUT_LEAKANCE = "subcatchment_aquifer_bottom__leakance"
 INPUT_BOTTOM_HEAD = "subcatchment_aquifer_bottom_water__hydraulic_head"
 # an upward deep flux stops this far below the surface (m), tapering from twice as far [A] (SwmmBmi._set_deep)
 UPWARD_STOP_M = 0.15
-_INPUTS = (INPUT_INFLOW, INPUT_RAIN, INPUT_WITHDRAWAL, INPUT_FLOOR, INPUT_DEEP_FLUX, INPUT_LEAKANCE, INPUT_BOTTOM_HEAD)
+# water added on a subcatchment as rain is (docs/swmm-notes.md, Water added on a subcatchment): m s-1 over the
+# subcatchment, from the time it is set; only on the subcatchments opened for it (added_water)
+INPUT_ADDED = "subcatchment_water__added_volume_flux"
+_INPUTS = (INPUT_INFLOW, INPUT_RAIN, INPUT_ADDED, INPUT_WITHDRAWAL, INPUT_FLOOR, INPUT_DEEP_FLUX, INPUT_LEAKANCE,
+           INPUT_BOTTOM_HEAD)
 _DEEP_INPUTS = (INPUT_DEEP_FLUX, INPUT_LEAKANCE, INPUT_BOTTOM_HEAD)
 
 _active: "SwmmBmi | None" = None
@@ -97,6 +103,8 @@ class SwmmBmi(Bmi):
         run_dir = "runs/a"        # optional: where the .rpt and .out files go
         report = true             # optional: write SWMM's report at finalize
         last_update = true        # optional: false drops the *_last_update volumes
+        added_water = ["LAWN"]    # optional: subcatchments that take subcatchment_water__added_volume_flux
+                                  # (true: every subcatchment)
 
     Time is in seconds since the model's START_DATE and START_TIME. ``update``
     takes one SWMM routing step; ``update_until(t)`` lands exactly on ``t``
@@ -106,15 +114,24 @@ class SwmmBmi(Bmi):
     ``last_update=False`` (or ``last_update = false`` in the TOML) drops the
     ``*_last_update`` volumes, so ``update()`` no longer reads SWMM's totals
     before every step. Stepping by ``update()`` is then as fast as SWMM alone.
+
+    ``added_water`` (a list of subcatchment names, or True for all) opens those
+    subcatchments for ``subcatchment_water__added_volume_flux``: water put on
+    them as rain is, from the time it is set. SWMM then runs on a copy of the
+    .inp with a gage of its own for each, and its runoff clock stops wherever
+    the wrapper's does (docs/swmm-notes.md, Water added on a subcatchment).
+    Without it SWMM steps as it does alone.
     """
 
     _name = "EPA SWMM 5 (epaswmm-bmi)"
 
-    def __init__(self, last_update: bool = True):
+    def __init__(self, last_update: bool = True, added_water: bool | list[str] | None = None):
         self._open = False
         self._initialized = False          # stays true after finalize: the model's metadata can still be read
         self._vars: dict[str, _Var] = {}
         self._track_last_update = last_update
+        self._added_asked = added_water
+        self._run_inp: Path | None = None
 
     # ------------------------------------------------------------------ setup
     def initialize(self, config_file: str | None = None) -> None:
@@ -135,6 +152,7 @@ class SwmmBmi(Bmi):
             run_dir = (cfg_path.parent / cfg.get("run_dir", inp.parent)).resolve()
             self._write_report = bool(cfg.get("report", True))
             self._track_last_update = bool(cfg.get("last_update", self._track_last_update))
+            self._added_asked = cfg.get("added_water", self._added_asked)
         else:
             inp = cfg_path.resolve()
             run_dir = inp.parent
@@ -158,12 +176,14 @@ class SwmmBmi(Bmi):
                     "code page (Beta: Use Unicode UTF-8 for worldwide language support)"
                 )
         run_dir.mkdir(parents=True, exist_ok=True)
+        opened = self._added_copy(inp)
 
         # a failed swmm_open leaves SWMM's .inp and .rpt files open until swmm_close
         try:
-            S.swmm_open(str(inp), str(self.rpt_path), str(self.out_path))
+            S.swmm_open(str(opened), str(self.rpt_path), str(self.out_path))
         except Exception as e:
             S.swmm_close()
+            self._drop_copy()
             raise self._swmm_error("open", e) from e
         # anything that fails from here ends and closes SWMM, so the process can open a model again
         started = False
@@ -179,6 +199,7 @@ class SwmmBmi(Bmi):
                 except Exception:
                     pass                                # the first error is the one to report
             S.swmm_close()                              # SWMM's report is complete once closed
+            self._drop_copy()
             err = self._swmm_error("start", e) if isinstance(e, Exception) else e
             if err is e:
                 raise
@@ -186,6 +207,79 @@ class SwmmBmi(Bmi):
         self._open = True
         self._initialized = True
         _active = self
+
+    def _added_copy(self, inp: Path) -> Path:
+        """The .inp SWMM opens: the model's own, or, with subcatchments opened for added water, a copy beside it with a
+        gage of their own for each (added.py). Beside it, since SWMM reads the files an .inp names from its folder."""
+        self._run_inp = None
+        self._added_names: list[str] = []
+        self._added_gages: list[str] = []
+        asked = self._added_asked
+        if asked is None or asked is False or (isinstance(asked, (list, tuple)) and not asked):
+            return inp
+        if _add.WHY_NOT:
+            raise ValueError(f"added_water: SWMM can't take water added during the run here: {_add.WHY_NOT}")
+        secs = _inp.read_sections(inp)
+        subs = [row[0] for row in secs.get("SUBCATCHMENTS", []) if row]
+        if asked is True:
+            names = subs
+        elif isinstance(asked, (list, tuple)) and all(isinstance(n, str) for n in asked):
+            names = list(dict.fromkeys(asked))
+            unknown = [n for n in names if n not in subs]
+            if unknown:
+                raise ValueError(f"added_water: {inp.name} has no subcatchments {unknown}")
+        else:
+            raise ValueError(f"added_water: a list of subcatchment names, or true for all; not {asked!r}")
+        opts = {row[0].upper(): row[1].upper() for row in secs.get("OPTIONS", []) if len(row) >= 2}
+        if opts.get("IGNORE_RAINFALL") == "YES":
+            raise ValueError("added_water: the model ignores rainfall (IGNORE_RAINFALL YES), and the water is put on "
+                             "as rain")
+        temps = [row for row in secs.get("TEMPERATURE", []) if row and row[0].upper() in ("TIMESERIES", "FILE")]
+        if temps and opts.get("IGNORE_SNOWMELT") != "YES":
+            raise ValueError(
+                "added_water: the model has air temperatures and doesn't ignore snowmelt, so below its dividing "
+                "temperature SWMM turns a gage's water to snow, and the water is put on through a gage. Not built: "
+                "it needs the water added after SWMM's snow split, inside the solver (docs/swmm-notes.md, Water added "
+                "on a subcatchment)")
+        taken = {row[0] for rows in secs.values() for row in rows if row}
+        gages, series = _add.gage_lines(len(names), taken)
+        run = inp.with_name(f".{inp.stem}.added-water.{os.getpid()}.inp")
+        n = len(str(run).encode("utf-8", "surrogateescape"))
+        if n > MAXFNAME:
+            raise ValueError(f"SWMM keeps a file's path to {MAXFNAME} bytes (MAXFNAME); the run's copy of the input "
+                             f"file, {run}, is {n}. Use a shorter path")
+        text = inp.read_text(encoding="utf-8", errors="surrogateescape")
+        run.write_text(_add.run_copy(text, gages, series), encoding="utf-8", errors="surrogateescape")
+        self._run_inp, self._added_names, self._added_gages = run, names, gages
+        return run
+
+    def _drop_copy(self) -> None:
+        if self._run_inp is not None:
+            self._run_inp.unlink(missing_ok=True)
+
+    def _open_added(self) -> None:
+        """Point each subcatchment opened for added water at its own gage (added.py)."""
+        nsub = self._n[GRID_SUBCATCH]
+        self._add = None
+        self._added_rate = np.zeros(nsub)      # set, m s-1
+        self._added_applied = np.zeros(nsub)   # over the last piece SWMM ran, m s-1
+        self._added_vol = np.zeros(nsub)       # put on since the start, m3
+        self._added_on = np.zeros(nsub, dtype=bool)
+        if self._run_inp is None:
+            return
+        u = self.units
+        subs = self._ids[GRID_SUBCATCH]
+        self._add = _add.Clock(subs, [u.area_internal(S.subcatch_get_parameter(i, E.SubcatchProperty.AREA))
+                                      for i in range(nsub)])
+        every = [S.project_get_id(E.ObjectType.GAGE, i) for i in range(S.project_get_count(E.ObjectType.GAGE))]
+        self._add_own: list[tuple[int, int, int]] = []     # (subcatchment, its own gage or -1, its added gage)
+        for name, g in zip(self._added_names, self._added_gages):
+            j, h = subs.index(name), every.index(g)
+            self._add_own.append((j, self._add.gage_of(j), h))
+            self._add.point(j, h)
+            S.raingage_set_precipitation(h, 0.0)           # through the API from now: used, no co-gage
+            self._added_on[j] = True
+        self._end_ms = self._add.total
 
     def _setup(self) -> None:
         inp = self.inp_path
@@ -208,6 +302,7 @@ class SwmmBmi(Bmi):
         self._rain = np.zeros(self._n[GRID_GAGE])
         self._rain_set = np.zeros(self._n[GRID_GAGE], dtype=bool)
         self._open_aquifers()
+        self._open_added()
         self._define_vars()
         self._cache = None
         self._start_snap = self._snapshot()
@@ -322,6 +417,9 @@ class SwmmBmi(Bmi):
             GRID_LINK: ids(E.ObjectType.LINK),
             GRID_SYSTEM: ["system"],
         }
+        # the gages of their own for added water come after the model's (added.py) and aren't offered
+        hidden = set(self._added_gages)
+        self._ids[GRID_GAGE] = [g for g in self._ids[GRID_GAGE] if g not in hidden]
         types = [S.node_get_type(i) for i in range(len(self._ids[GRID_NODE]))]
         self._outfalls = [i for i, t in enumerate(types) if t == E.NodeType.OUTFALL]
         self._storages = [i for i, t in enumerate(types) if t == E.NodeType.STORAGE]
@@ -409,7 +507,16 @@ class SwmmBmi(Bmi):
 
         R = E.SubcatchResult
         v["subcatchment__area"] = _Var(GRID_SUBCATCH, "m2", lambda: self._sub_area.copy())
-        v["subcatchment_water__precipitation_leq-volume_flux"] = _Var(GRID_SUBCATCH, "m s-1", sub(R.RAIN, u.rain_rate))
+        rain_rate = sub(R.RAIN, u.rain_rate)
+        if self._add is not None:
+            # SWMM's rain on a subcatchment opened for added water is its gage's rain and the water; the water is apart
+            def precip():
+                return rain_rate() - self._added_applied
+        else:
+            precip = rain_rate
+        v["subcatchment_water__precipitation_leq-volume_flux"] = _Var(GRID_SUBCATCH, "m s-1", precip)
+        if self._add is not None:
+            v[INPUT_ADDED] = _Var(GRID_SUBCATCH, "m s-1", lambda: self._added_rate.copy())
         v["subcatchment_water__evaporation_volume_flux"] = _Var(GRID_SUBCATCH, "m s-1", sub(R.EVAPORATION, u.evap_rate))
         v["subcatchment_water__infiltration_volume_flux"] = _Var(GRID_SUBCATCH, "m s-1", sub(R.INFILTRATION, u.rain_rate))
         v["subcatchment_water__runon_volume_flow_rate"] = _Var(GRID_SUBCATCH, "m3 s-1", sub(R.RUNON, u.flow))
@@ -478,6 +585,11 @@ class SwmmBmi(Bmi):
             ("stor.withdrawn", GRID_STORAGE, "storage_water__withdrawal_volume", "m3"),
             ("sys.withdrawn", GRID_SYSTEM, "drainage_system_water__withdrawal_volume", "m3"),
         ]
+        if self._add is not None:
+            cum += [
+                ("sub.added", GRID_SUBCATCH, "subcatchment_water__added_volume", "m3"),
+                ("surf.added", GRID_SYSTEM, "land_surface_water__added_volume", "m3"),
+            ]
         if self._gw is not None:
             cum += [
                 ("sub.gw.deep", GRID_SUBCATCH, "subcatchment_aquifer_water__deep_percolation_volume", "m3"),
@@ -550,6 +662,10 @@ class SwmmBmi(Bmi):
         nsub = self._n[GRID_SUBCATCH]
         st = [S.subcatch_get_stats(i) for i in range(nsub)]
         snap["sub.precip"] = np.array([u.depth(s.precip) for s in st]) * self._sub_area
+        if self._add is not None:
+            # SWMM books the added water as its rain; it is booked apart here, and the precipitation is the gage's
+            snap["sub.precip"] = snap["sub.precip"] - self._added_vol
+            snap["sub.added"] = self._added_vol.copy()
         snap["sub.runon"] = np.array([u.volume(s.runon) for s in st])
         snap["sub.evap"] = np.array([u.volume(s.evap) for s in st])
         snap["sub.infil"] = np.array([u.volume(s.infil) for s in st])
@@ -601,6 +717,9 @@ class SwmmBmi(Bmi):
 
         for key, _ in _RUNOFF_TERMS:
             snap[f"surf.{key}"] = surf(key)
+        if self._add is not None:
+            snap["surf.added"] = np.array([self._added_vol.sum()])
+            snap["surf.rainfall"] = snap["surf.rainfall"] - snap["surf.added"]
         for key in ("initStorage", "finalStorage", "initSnowCover", "finalSnowCover"):
             snap[f"surf.{key}"] = surf(key)
         snap["surf.pctError"] = np.array([ro.pctError])
@@ -626,7 +745,8 @@ class SwmmBmi(Bmi):
 
     def continuity(self) -> dict[str, dict[str, float]]:
         """SWMM's runoff, flow routing and (where the model has aquifers) groundwater continuity since the run's
-        start, in m3.
+        start, in m3. With added water the land surface has ``added_water`` beside ``precipitation``, which is then
+        the gages' rain alone.
 
         The terms are SWMM's own totals (``system_get_runoff_totals`` and
         ``system_get_routing_totals``), converted exactly. ``residual`` is what
@@ -645,8 +765,10 @@ class SwmmBmi(Bmi):
         surf["final_stored"] = float(n["surf.finalStorage"][0])
         surf["initial_snow"] = float(n["surf.initSnowCover"][0])
         surf["final_snow"] = float(n["surf.finalSnowCover"][0])
+        if self._add is not None:
+            surf["added_water"] = g("surf.added")
         surf["residual"] = (
-            surf["precipitation"] + surf["runon"] + surf["initial_stored"] + surf["initial_snow"]
+            surf["precipitation"] + surf.get("added_water", 0.0) + surf["runon"] + surf["initial_stored"] + surf["initial_snow"]
             - surf["evaporation"] - surf["infiltration"] - surf["runoff"] - surf["lid_drain"]
             - surf["snow_removal"] - surf["final_stored"] - surf["final_snow"]
         )
@@ -686,6 +808,10 @@ class SwmmBmi(Bmi):
             raise RuntimeError("the run has reached its end")
         if self._track_last_update:
             self._before = self._now()
+        if self._add is not None:
+            # a routing step's length, the runoff clock stopping with it (added water)
+            self._added_until(min(self._t + self._route_step, self._end))
+            return
         if self._withdrawing():
             self._withdrawal_step(self._route_step)
             return
@@ -720,7 +846,9 @@ class SwmmBmi(Bmi):
             raise ValueError(f"update_until moves in whole seconds; {stride} s from now isn't one")
         if self._track_last_update:
             self._before = self._now()
-        if self._withdrawing():  # a routing step at a time, each unit's withdrawal held to what it has
+        if self._add is not None:
+            self._added_until(time)
+        elif self._withdrawing():  # a routing step at a time, each unit's withdrawal held to what it has
             while time - self._t > 1e-6:
                 self._withdrawal_step(min(self._route_step, time - self._t))
         else:
@@ -760,7 +888,52 @@ class SwmmBmi(Bmi):
         self._advance(days)
 
     def _advance(self, days: float) -> None:
-        self._t = self._end if days <= 0.0 else days * 86400.0
+        if self._add is not None:            # the run may stop short of its end (_added_until)
+            self._t = self._add.routing_time() / 1000.0
+        else:
+            self._t = self._end if days <= 0.0 else days * 86400.0
+        self._cache = None
+
+    # ------------------------------------------------------------ added water
+    def _added_until(self, time: float) -> None:
+        """Run to ``time`` (s) with water added on subcatchments (added.py): in pieces, each ending at ``time`` or at
+        the next change of a watered subcatchment's own gage, SWMM's runoff clock ending with its routing clock; over
+        a piece each such subcatchment's gage gives its own gage's rain and the water set."""
+        c = self._add
+        u = self.units
+        target = min(time * 1000.0, self._end_ms)
+        while c.routing_time() < target - 1e-6:
+            now = c.routing_time()
+            if abs(c.runoff_time() - now) > 1e-6:
+                raise RuntimeError(f"SWMM's runoff clock is at {c.runoff_time() / 1000.0} s and its routing clock at "
+                                   f"{now / 1000.0} s; added water needs them together")
+            date = c.date(now)
+            for k in range(self._n[GRID_GAGE]):       # as runoff_execute will, in order (co-gages)
+                c.set_gage_state(k, date)
+            stop = target
+            own: dict[int, float] = {}
+            for j, k, h in self._add_own:
+                if k >= 0 and k not in own:
+                    own[k] = S.raingage_get_precipitation(k, E.RainResult.TOTAL)
+                    nxt = c.next_change(k, date)
+                    if nxt > now + 1.5:
+                        stop = min(stop, nxt)
+                S.raingage_set_precipitation(h, own.get(k, 0.0) + u.to_rain_rate(float(self._added_rate[j])))
+            c.total = stop                           # runoff_execute ends its step here
+            try:
+                if self._withdrawing():
+                    while c.routing_time() < stop - 1e-6:
+                        self._withdrawal_step(min(self._route_step, (stop - c.routing_time()) / 1000.0))
+                else:
+                    S.swmm_stride(max(1, math.ceil((stop - now) / 1000.0 - 1e-9)))
+            finally:
+                c.total = self._end_ms
+            ran = (c.routing_time() - now) / 1000.0
+            if ran <= 0.0:
+                raise RuntimeError(f"SWMM didn't advance from {now / 1000.0} s")
+            self._added_vol += self._added_rate * self._sub_area * ran
+            self._added_applied = self._added_rate.copy()
+        self._t = c.routing_time() / 1000.0
         self._cache = None
 
     def next_midnight(self) -> float:
@@ -801,6 +974,7 @@ class SwmmBmi(Bmi):
                 S.swmm_report()
         finally:
             S.swmm_close()
+            self._drop_copy()
             self._open = False
             _active = None
 
@@ -912,6 +1086,10 @@ class SwmmBmi(Bmi):
         ``node_water__lateral_inflow_volume*``.
         ``rain_gage_water__precipitation_leq-volume_flux`` (m s-1) replaces the
         gage's own rain from then on, for the rest of the run.
+        ``subcatchment_water__added_volume_flux`` (m s-1 over the subcatchment, on
+        the subcatchments opened by ``added_water``) is added to the rain its gage
+        gives it, from the time it is set until set again; read back what it put
+        on with ``subcatchment_water__added_volume*`` (docs/swmm-notes.md).
         ``subcatchment_aquifer_water__deep_percolation_volume_flux`` (m s-1, positive down),
         ``subcatchment_aquifer_bottom__leakance`` (s-1) and
         ``subcatchment_aquifer_bottom_water__hydraulic_head`` (m) replace a subcatchment aquifer's deep percolation,
@@ -940,6 +1118,12 @@ class SwmmBmi(Bmi):
             raise ValueError(f"{name}: inflow can't be negative")
         if name == INPUT_RAIN and np.any(src < 0):
             raise ValueError(f"{name}: rain can't be negative")
+        if name == INPUT_ADDED:
+            if np.any(src < 0):
+                raise ValueError(f"{name}: water added can't be negative")
+            shut = [self._ids[GRID_SUBCATCH][j] for j, x in zip(inds, src) if x != 0 and not self._added_on[j]]
+            if shut:
+                raise ValueError(f"{name}: subcatchments {shut} aren't opened for added water (added_water)")
         if name in (INPUT_WITHDRAWAL, INPUT_FLOOR, INPUT_LEAKANCE) and np.any(src < 0):
             raise ValueError(f"{name}: can't be negative")
         if name in (INPUT_DEEP_FLUX, INPUT_LEAKANCE):
@@ -974,6 +1158,8 @@ class SwmmBmi(Bmi):
             except BaseException:
                 self._deep[name][inds] = old
                 raise
+        elif name == INPUT_ADDED:
+            self._added_rate[inds] = src             # from the next piece SWMM runs (_added_until)
         elif name == INPUT_INFLOW:
             for i, q in zip(inds, src):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))

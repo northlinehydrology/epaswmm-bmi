@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Water added on a subcatchment during the run, as rain is (`subcatchment_water__added_volume_flux`, m s-1 over the
+  subcatchment; docs/swmm-notes.md, Water added on a subcatchment), on the subcatchments named by `added_water` (the
+  constructor or the TOML), on swmm-toolkit 0.17.0 on Linux and macOS. Each gets a gage of its own in a copy of the
+  .inp, its rain set to its own gage's rain plus the water; the run stops at every change of either, and SWMM's
+  runoff clock stops with its routing clock (`TotalDuration` lowered for each piece), so a set applies from the time
+  it is made. The water lands on the subcatchment's parts and LIDs as rain does: water set each hour gives the run a
+  gage carrying it in its series gives, to 1e-9. It is booked apart (`subcatchment_water__added_volume*`,
+  `land_surface_water__added_volume*`, `added_water` in `continuity()`'s land surface), and the precipitation stays
+  the gages' rain. A model with air temperatures that doesn't ignore snowmelt is refused: the water would go through
+  SWMM's snow split. Without `added_water` nothing changes.
+
 ## 0.4.0 (2026-12-09)
 
 - SWMM's aquifers, read and set during the run (docs/swmm-notes.md, Aquifers), on swmm-toolkit 0.17.0 on Linux and

@@ -4,6 +4,7 @@ Not affiliated with or endorsed by the U.S. Environmental Protection Agency.
 """
 
 from .bmi import (
+    INPUT_ADDED,
     INPUT_BOTTOM_HEAD,
     INPUT_DEEP_FLUX,
     INPUT_FLOOR,
@@ -16,7 +17,7 @@ from .bmi import (
 from .units import Units
 
 __all__ = [
-    "SwmmBmi", "Units", "INPUT_INFLOW", "INPUT_RAIN", "INPUT_WITHDRAWAL", "INPUT_FLOOR", "INPUT_DEEP_FLUX",
+    "SwmmBmi", "Units", "INPUT_INFLOW", "INPUT_RAIN", "INPUT_ADDED", "INPUT_WITHDRAWAL", "INPUT_FLOOR", "INPUT_DEEP_FLUX",
     "INPUT_LEAKANCE", "INPUT_BOTTOM_HEAD",
 ]
 __version__ = "0.4.0"
