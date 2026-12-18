@@ -144,6 +144,61 @@ SWMM's internal functions and globals, so `groundwater.py` reads them with ctype
   the water then. After that the aquifer holds steady and makes nothing. A coupling with leakances that high needs a
   shorter exchange than a day, or a thicker upper zone. The aquifers' residual in `continuity()` shows what was made.
 
+## Water added on a subcatchment (Dec 16, 2026)
+
+Asked by Basin Ledger (its docs/requests.md, epaswmm-bmi 1): water from a town's lawn watering, known only during
+the run, put on a subcatchment as rain is. Measured on the campus with 3 mm an hour on LAWN from 04:00 to 08:00,
+0.4.0's inputs didn't do it exactly. The gage's rain set through the API applies from SWMM's next runoff step, and
+the runoff clock had run 9 minutes past 04:00, so the first hour put 82.9 of its 97.5 m3 on the land. An outfall
+routed onto LAWN put 678 of 720 m3 on it as runon, and SWMM booked the rest as its own continuity error.
+
+`subcatchment_water__added_volume_flux` (m s-1 over the subcatchment) does it exactly, on the subcatchments named by
+`added_water` (`added.py`):
+
+- **A gage of its own.** SWMM reads a subcatchment's rain from its gage inside `subcatch_getRunoff`, which nothing
+  outside the solver reaches. So SWMM opens a copy of the .inp, written beside it (SWMM reads the files an .inp names
+  from its folder) and deleted at `finalize`, with one more gage per such subcatchment (`_BMIADD<k>`, after the
+  model's gages, so theirs keep their indices; its zero series dated 1900, so its own dates never cut a runoff step).
+  Before the first step each subcatchment is pointed at its gage (`Subcatch[j].gage`, through the struct copy the
+  aquifer hooks use). Those gages aren't on the gage grid.
+- **Its rain.** At each stop the wrapper brings every gage to that time as `runoff_execute` will (`gage_setState`,
+  in order, for co-gages), reads the subcatchment's own gage's rain, and sets its gage to that rain plus the water,
+  through swmm-toolkit's API. So the subcatchment's rain is its gage's and the water, on its parts and its LIDs, held
+  in depression storage, infiltrated, evaporated and run off by SWMM as rain.
+- **Stops.** The wrapper steps SWMM in pieces, each ending at the next time asked or at the next change of a watered
+  subcatchment's own gage (`gage_getNextRainDate`), whichever is sooner. For each piece it lowers `TotalDuration` to
+  the piece's end, so `runoff_execute` ends its step there (it cuts a step at the run's end) and the runoff clock
+  stops with the routing clock. A value set is then the water from that time, with nothing computed past it.
+- **Booking.** Over a piece the water and the gage's rain are constant, so the water is its rate times the
+  subcatchment's area (SWMM's) and the piece: `subcatchment_water__added_volume` and
+  `land_surface_water__added_volume` (with `_since_mark` and `_last_update`). SWMM books it as its rain, so the
+  wrapper takes it out of `subcatchment_water__precipitation_volume` and of the land surface's precipitation (and the
+  rate's), which stay the gages' rain alone, and gives it its own term in `continuity()` (`added_water`). SWMM's own
+  error percentage counts it as rain, as it should.
+- **Restarts.** The run is deterministic: the same sets at the same times give the same run to the byte, so a
+  coupling that replays its sets from the start replays the water.
+
+Checked (tests/test_added_water.py): water set each hour on LAWN gives every subcatchment's precipitation,
+evaporation, infiltration and runoff, and both outfalls, as a gage of its own carrying its series plus the water
+does, to 1e-9 (CMS and CFS); on the winter campus's lawn with bioretention cells too. 3 mm an hour from 04:07 to
+07:53, set by `update()` and `update_until`, put exactly the rate times the area and the time on; the precipitation
+is the same depth on every subcatchment.
+
+**The cost.** The runoff clock stops at every time the run is stepped to, which SWMM alone doesn't do: a runoff step
+crossing it is cut there. With no water at all the run is then a slightly different run of the same model: on the
+campus, 20 days stepped hourly or daily, one outfall's volume differed by 3.3e-5 and the infiltration not at all. On
+the winter campus the runoff steps land on the hours, and the runs were the same to the byte. Without `added_water`
+nothing changes.
+
+**Not built.**
+
+- **Snow.** The water goes through its gage, so SWMM's snow split takes it too: below the dividing temperature it
+  would fall as snow, scaled by the gage's snow catch factor. A model with air temperatures that doesn't ignore
+  snowmelt is refused. Adding the water after the split needs a hook inside `getNetPrecip` (`subcatch.c`), a
+  change to the solver.
+- **`IGNORE_RAINFALL YES`** sets every gage's rain to 0, the water's gages too, and is refused.
+- **Windows and other swmm-toolkit versions,** as for the aquifers.
+
 ## Per-object totals against the system's
 
 The objects' volumes add up to the system's terms, with these exceptions. Each is SWMM's own bookkeeping, held by

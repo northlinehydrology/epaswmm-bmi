@@ -28,7 +28,7 @@ that must conserve.
 **Status:** 0.4.0, released 2026-12-09 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
-- the suite: 173 tests, run on a three-day test campus written in all six flow units, the same campus in winter
+- the suite: 184 tests, run on a three-day test campus written in all six flow units, the same campus in winter
   (snow, RDII, an LID, a pump under a control rule), and seven public models (EPA's examples and pyswmm's test
   models);
 - CSDMS's BMI conformance tests, on the campus and on each public model;
@@ -211,6 +211,26 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
 - Two gages that name the same `TIMESERIES` are one gage to SWMM: rain set on the first also falls on the second,
   until the second is set itself. The wrapper warns at `initialize`, naming them. Give each gage its own series.
 
+**Water added on a subcatchment** (`subcatchment_water__added_volume_flux`, m/s over the subcatchment;
+docs/swmm-notes.md, Water added on a subcatchment):
+
+```python
+m = SwmmBmi(added_water=["LAWN"])         # or added_water = ["LAWN"] in the TOML; True for every subcatchment
+m.initialize("campus.inp")
+m.set_value_at_indices(INPUT_ADDED, np.array([m.get_object_index(INPUT_ADDED, "LAWN")]), np.array([3e-3 / 3600]))
+m.update_until(8 * 3600)
+```
+
+- It is added to the rain the subcatchment's gage gives it, on its parts and LIDs as rain is, from the time it is
+  set until set again.
+- It is booked apart: `subcatchment_water__added_volume*`, `land_surface_water__added_volume*` and `added_water` in
+  `continuity()`; the precipitation stays the gages' rain.
+- Only on the subcatchments named in `added_water`. SWMM then runs on a copy of the `.inp` with a gage of its own
+  for each, and its runoff clock stops wherever the wrapper steps to (a runoff step crossing it is cut), which makes
+  the run slightly different from SWMM's alone (3e-5 of one outfall's volume on the campus).
+- Not with snow: a model with air temperatures that doesn't ignore snowmelt is refused. Linux and macOS, swmm-toolkit
+  0.17.0, as for the aquifers.
+
 ### Same model, any units
 
 The test model, written in each of the six flow units, gives the same SI balance to about 1e-4. The difference is
@@ -242,6 +262,7 @@ coordinates, or NaN where it has none.
 | `subcatchment_water__evaporation_volume_flux` | 0 | m s-1 |
 | `subcatchment_water__infiltration_volume_flux` | 0 | m s-1 |
 | `subcatchment_water__runon_volume_flow_rate`, `..._runoff_volume_flow_rate` | 0 | m3 s-1 |
+| `subcatchment_water__added_volume_flux` (input; with `added_water`) | 0 | m s-1 |
 | `subcatchment_aquifer_water_table__elevation` (NaN without an aquifer) | 0 | m |
 | `subcatchment_aquifer_water__volume` (water held in the aquifer) | 0 | m3 |
 | `subcatchment_aquifer_water__deep_percolation_volume_flux` (input), `subcatchment_aquifer_bottom__leakance` (input), `subcatchment_aquifer_bottom_water__hydraulic_head` (input) | 0 | m s-1, s-1, m |
@@ -268,6 +289,7 @@ coordinates, or NaN where it has none.
 | Variable | Grid | Units |
 |---|---|---|
 | `subcatchment_water__{precipitation,runon,evaporation,infiltration,runoff}_volume` | 0 | m3 |
+| `subcatchment_water__added_volume` (with `added_water`) | 0 | m3 |
 | `subcatchment_aquifer_water__{deep_percolation,lateral_outflow}_volume` (0 without an aquifer) | 0 | m3 |
 | `node_water__{total_inflow,lateral_inflow,flooding}_volume` | 1 | m3 |
 | `outfall_water__outflow_volume` | 2 | m3 |
@@ -276,6 +298,7 @@ coordinates, or NaN where it has none.
 | `storage_water__{evaporation,exfiltration,withdrawal}_volume` | 3 | m3 |
 | `drainage_system_water__{dry_weather_inflow,wet_weather_inflow,groundwater_inflow,rdii_inflow,external_inflow,flooding,outflow,evaporation,exfiltration,withdrawal}_volume` | 6 | m3 |
 | `land_surface_water__{precipitation,runon,evaporation,infiltration,runoff,lid_drain,snow_removal}_volume` | 6 | m3 |
+| `land_surface_water__added_volume` (with `added_water`) | 6 | m3 |
 
 `<pollutant>` is the pollutant's name in lower case, with any run of other characters made a hyphen (`TSS` becomes
 `tss`).
@@ -343,6 +366,10 @@ reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi
   with ctypes, copied from SWMM 5.2.4, and checks them against the API each time a model opens. So the aquifer
   variables need swmm-toolkit 0.17.0 exactly, and aren't offered on Windows, whose `swmm5.dll` exports only the API.
   See [docs/groundwater-hooks.md](docs/groundwater-hooks.md).
+- **Added water through a gage of its own.** SWMM has no hook to add water to a subcatchment's rain, so each
+  subcatchment opened for it gets a gage of its own in a copy of the `.inp`, its rain set to its gage's plus the
+  water, and the runoff clock stops at every time stepped to. It can't be added after SWMM's snow split, so models
+  that split snow are refused.
 - **Upward exchange stops below the surface.** An upward deep flux tapers to nothing 0.15 m below the surface [A]:
   SWMM's upper zone, thinner than that, makes water. A fast fill still makes some, during the fill: 0.4% of the
   exchange at a leakance of 1e-6 s-1, 39% at 1e-5 s-1 (35 m a day upward). `continuity()["aquifers"]["residual"]`
@@ -441,6 +468,7 @@ Two more sets of models, so the tests aren't only on a model written for them:
 | `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
 | `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold. Inputs and indices checked before anything is set. A model SWMM refuses, or a failed `initialize`, leaves SWMM closed. Names outside ASCII, gages sharing a series, long paths, calls before `initialize` |
 | `test_withdrawal.py` | A tank's withdrawal stops at its minimum depth within a step; what was taken is the volume lost, SWMM's own booking of it, and kept out of the outflow; the balance is off by SWMM's error as without it; a withdrawal ends after one step's ramp; a dry unit gives nothing; a rate far above what a unit holds gives no more than it has; step by step equals to a time; since a mark; refusals |
+| `test_added_water.py` | Water set each hour is the run a gage of its own with the water in its series gives, to 1e-9, in CMS and CFS and on a subcatchment with LIDs; a set at any time is the rate times the area and time; booked apart, the precipitation the same depth everywhere; since-mark sums; the land surface closes; reruns the same to the byte; the model's gages and files; TOML; beside a withdrawal; refusals |
 | `test_release.py` | The version agrees across `pyproject.toml`, the package, `CITATION.cff`, the changelog and this README's status line |
 
 ## Prior work
