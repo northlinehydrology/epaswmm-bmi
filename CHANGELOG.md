@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-18)
 
 - Water added on a subcatchment during the run, as rain is (`subcatchment_water__added_volume_flux`, m s-1 over the
   subcatchment; docs/swmm-notes.md, Water added on a subcatchment), on the subcatchments named by `added_water` (the
