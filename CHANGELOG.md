@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.0 (2026-12-22)
 
 - Renamed: the variables are CSDMS Standard Names, the same ones the other Northline wrappers use for the same
   quantity. 120 of 139 names change, with no aliases; docs/standard-names.md lists each old and new name.
