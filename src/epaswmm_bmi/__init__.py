@@ -12,12 +12,15 @@ from .bmi import (
     INPUT_LEAKANCE,
     INPUT_RAIN,
     INPUT_WITHDRAWAL,
+    LAST_UPDATE,
+    SINCE_MARK,
     SwmmBmi,
+    windowed,
 )
 from .units import Units
 
 __all__ = [
     "SwmmBmi", "Units", "INPUT_INFLOW", "INPUT_RAIN", "INPUT_ADDED", "INPUT_WITHDRAWAL", "INPUT_FLOOR", "INPUT_DEEP_FLUX",
-    "INPUT_LEAKANCE", "INPUT_BOTTOM_HEAD",
+    "INPUT_LEAKANCE", "INPUT_BOTTOM_HEAD", "SINCE_MARK", "LAST_UPDATE", "windowed",
 ]
-__version__ = "0.5.0"
+__version__ = "0.6.0"

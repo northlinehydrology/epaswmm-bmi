@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from epaswmm_bmi import INPUT_BOTTOM_HEAD, INPUT_DEEP_FLUX, INPUT_LEAKANCE, SwmmBmi
+from epaswmm_bmi import INPUT_BOTTOM_HEAD, INPUT_DEEP_FLUX, INPUT_LEAKANCE, SINCE_MARK, SwmmBmi, windowed
 from epaswmm_bmi import groundwater as G
 
 from conftest import FLOW_UNITS, report_continuity, value
@@ -15,9 +15,9 @@ pytestmark = pytest.mark.skipif(bool(G.WHY_NOT), reason=f"aquifer hooks not load
 
 DAY = 86400.0
 LAWN = 1                    # the campus's subcatchment over an aquifer
-DEEP = "subcatchment_aquifer_water__deep_percolation_volume"
-LAT = "subcatchment_aquifer_water__lateral_outflow_volume"
-WT = "subcatchment_aquifer_water_table__elevation"
+DEEP = "subcatchment_aquifer_water__time_integral_of_deep_percolation_volume_flow_rate"
+LAT = "subcatchment_aquifer_water~outgoing~lateral__time_integral_of_volume_flow_rate"
+WT = "subcatchment_aquifer_sat-zone_top__elevation"
 VOL = "subcatchment_aquifer_water__volume"
 
 
@@ -98,7 +98,7 @@ def test_a_set_flux_is_what_swmm_books(run, flow_units):
     assert value(m, INPUT_DEEP_FLUX).tolist() == [0.0, q, 0.0]
     area = value(m, "subcatchment__area")[LAWN]
     booked = []
-    _days(m, lambda m: booked.append(value(m, DEEP + "_since_mark")[LAWN]))
+    _days(m, lambda m: booked.append(value(m, windowed(DEEP, SINCE_MARK))[LAWN]))
     assert booked[0] == pytest.approx(q * area * DAY, rel=0.01)
     assert booked[1] == pytest.approx(q * area * DAY, rel=1e-6)
     assert abs(m.continuity()["aquifers"]["residual"]) < 1e-5 * m.continuity()["aquifers"]["initial_stored"]
@@ -116,7 +116,7 @@ def test_head_dependent_both_ways(run):
         rows = []
 
         def day(m, rows=rows):
-            rows.append((value(m, DEEP + "_since_mark")[LAWN], value(m, WT)[LAWN]))
+            rows.append((value(m, windowed(DEEP, SINCE_MARK))[LAWN], value(m, WT)[LAWN]))
 
         wt0 = value(m, WT)[LAWN]
         _days(m, day)

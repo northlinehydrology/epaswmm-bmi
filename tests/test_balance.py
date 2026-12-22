@@ -102,18 +102,18 @@ def test_objects_add_up_to_the_system(run):
     c = _run_to_end(m)
     s, r = c["land_surface"], c["drainage_system"]
     for var, total in [
-        ("subcatchment_water__precipitation_volume", s["precipitation"]),
-        ("subcatchment_water__evaporation_volume", s["evaporation"]),
-        ("subcatchment_water__infiltration_volume", s["infiltration"]),
-        ("subcatchment_water__runoff_volume", s["runoff"]),
-        ("node_water__flooding_volume", r["flooding"]),
-        ("outfall_water__outflow_volume", r["outflow"]),
-        ("storage_water__evaporation_volume", r["evaporation"]),
-        ("storage_water__exfiltration_volume", r["exfiltration"]),
+        ("subcatchment_water__time_integral_of_precipitation_leq-volume_flow_rate", s["precipitation"]),
+        ("subcatchment_water__time_integral_of_evaporation_volume_flow_rate", s["evaporation"]),
+        ("subcatchment_water__time_integral_of_infiltration_volume_flow_rate", s["infiltration"]),
+        ("subcatchment_water__time_integral_of_runoff_volume_flow_rate", s["runoff"]),
+        ("node_water__time_integral_of_flooding_volume_flow_rate", r["flooding"]),
+        ("outfall_water__time_integral_of_volume_flow_rate", r["outflow"]),
+        ("storage-unit_water__time_integral_of_evaporation_volume_flow_rate", r["evaporation"]),
+        ("storage-unit_water__time_integral_of_exfiltration_volume_flow_rate", r["exfiltration"]),
     ]:
         assert value(m, var).sum() == pytest.approx(total, rel=1e-9), var
     # lateral inflow to the nodes: runoff, dry weather and groundwater flow
-    lat = value(m, "node_water__lateral_inflow_volume").sum()
+    lat = value(m, "node_water~incoming~lateral__time_integral_of_volume_flow_rate").sum()
     expect = r["wet_weather_inflow"] + r["dry_weather_inflow"] + r["groundwater_inflow"]
     assert lat == pytest.approx(expect, rel=1e-6)
 
@@ -140,7 +140,7 @@ def test_cross_unit_agreement(run):
 def test_daily_volumes_sum_to_the_run(run):
     """Volumes since each day's mark add up to the run's totals, every variable."""
     m = run("GPM")
-    names = [n for n in m.get_output_var_names() if n.endswith("_since_mark")]
+    names = [n for n in m.get_output_var_names() if "__since-mark_" in n]
     sums = {n: 0.0 for n in names}
     while m.get_current_time() < m.get_end_time():
         m.mark()
@@ -148,7 +148,7 @@ def test_daily_volumes_sum_to_the_run(run):
         for n in names:
             sums[n] = sums[n] + value(m, n)
     for n in names:
-        total = value(m, n.removesuffix("_since_mark"))
+        total = value(m, n.replace("__since-mark_", "__"))
         np.testing.assert_allclose(sums[n], total, rtol=1e-12, atol=1e-9, err_msg=n)
 
 
@@ -172,6 +172,8 @@ def test_rates_integrate_to_the_volumes(tmp_path, units):
         terms = ("infiltration", "evaporation", "precipitation")
         rates = {"infiltration": "infiltration_volume_flux", "evaporation": "evaporation_volume_flux",
                  "precipitation": "precipitation_leq-volume_flux"}
+        flows = {"infiltration": "infiltration_volume", "evaporation": "evaporation_volume",
+                 "precipitation": "precipitation_leq-volume"}
         summed = {k: np.zeros(3) for k in terms}
         area = value(m, "subcatchment__area")
         while m.get_current_time() < 12 * 3600:   # the first storm and the dry hours around it
@@ -179,7 +181,7 @@ def test_rates_integrate_to_the_volumes(tmp_path, units):
             for k in terms:
                 summed[k] += value(m, f"subcatchment_water__{rates[k]}") * area * 30.0
         for k in terms:
-            vol = value(m, f"subcatchment_water__{k}_volume")
+            vol = value(m, f"subcatchment_water__time_integral_of_{flows[k]}_flow_rate")
             assert vol.sum() > 0, k                 # the roof, all impervious, takes in none
             np.testing.assert_allclose(summed[k], vol, rtol=1e-12, err_msg=k)
     finally:
@@ -203,8 +205,8 @@ def test_storage_losses_against_the_system(run, variable_step):
     else:
         m = run("CMS", variable_step=variable_step)
     r = _run_to_end(m)["drainage_system"]
-    exfil = value(m, "storage_water__exfiltration_volume").sum() / r["exfiltration"] - 1.0
-    evap = value(m, "storage_water__evaporation_volume").sum() / r["evaporation"] - 1.0
+    exfil = value(m, "storage-unit_water__time_integral_of_exfiltration_volume_flow_rate").sum() / r["exfiltration"] - 1.0
+    evap = value(m, "storage-unit_water__time_integral_of_evaporation_volume_flow_rate").sum() / r["evaporation"] - 1.0
     if variable_step == 0.0:
         assert abs(exfil) < 1e-12 and abs(evap) < 1e-12
     else:
@@ -226,8 +228,8 @@ def test_what_left_the_storage_units_is_the_systems_term(run, variable_step):
     while m.get_current_time() < m.get_end_time():
         m.update()
         t1 = m.get_current_time()
-        s1 = np.array([value(m, "storage_water__evaporation_volume").sum(),
-                       value(m, "storage_water__exfiltration_volume").sum()])
+        s1 = np.array([value(m, "storage-unit_water__time_integral_of_evaporation_volume_flow_rate").sum(),
+                       value(m, "storage-unit_water__time_integral_of_exfiltration_volume_flow_rate").sum()])
         rate = (s1 - s0) / (t1 - t0)
         left += 0.5 * (rate0 + rate) * (t1 - t0)
         t0, s0, rate0 = t1, s1, rate

@@ -82,7 +82,7 @@ def test_set_inflow_is_the_same_water_in_every_unit(run):
         i = m.get_object_index(INPUT_INFLOW, "J3")
         m.set_value_at_indices(INPUT_INFLOW, np.array([i]), np.array([0.01]))
         m.update_until(86400)
-        got[u] = value(m, "drainage_system_water__external_inflow_volume")[0]
+        got[u] = value(m, "drainage-system_water~incoming~external__time_integral_of_volume_flow_rate")[0]
         np.testing.assert_allclose(value(m, INPUT_INFLOW)[i], 0.01)
     # SWMM steps it in as a trapezoid from zero: half a 30 s step short of 864 m3
     for u, v in got.items():
@@ -101,7 +101,7 @@ def test_set_rain_is_the_same_water_in_every_unit(run):
         m.set_value(INPUT_RAIN, np.array([0.0]))
         m.update_until(86400)
         area = value(m, "subcatchment__area").sum()
-        got[u] = (value(m, "land_surface_water__precipitation_volume")[0], area)
+        got[u] = (value(m, "land_surface_water__time_integral_of_precipitation_leq-volume_flow_rate")[0], area)
     for u, (v, area) in got.items():
         assert v == pytest.approx(0.02 * area, rel=1e-9), u
         # areas differ by SWMM's rounded acre (2.2956e-5 ft2 per acre is 3.7e-5 off)
@@ -124,7 +124,7 @@ def test_set_rain_is_the_same_on_every_gage_type(tmp_path, gage_type, units):
         m.update_until(7200)
         m.set_value(INPUT_RAIN, np.array([0.0]))
         m.update_until(86400)
-        depth = value(m, "subcatchment_water__precipitation_volume") / value(m, "subcatchment__area")
+        depth = value(m, "subcatchment_water__time_integral_of_precipitation_leq-volume_flow_rate") / value(m, "subcatchment__area")
         np.testing.assert_allclose(depth, 0.020, rtol=1e-9)
     finally:
         m.finalize()

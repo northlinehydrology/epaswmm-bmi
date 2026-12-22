@@ -80,21 +80,21 @@ def _set(m, name, x):
 def test_a_withdrawal_stops_at_the_minimum_depth(tank):
     m = tank()
     assert INPUT_WITHDRAWAL in m.get_input_var_names() and INPUT_FLOOR in m.get_input_var_names()
-    v0 = v(m, "storage_water__volume")[0]
+    v0 = v(m, "storage-unit_water__volume")[0]
     _set(m, INPUT_FLOOR, 0.2)
     _set(m, INPUT_WITHDRAWAL, 0.001)
     m.mark()
     m.update_until(12 * 3600)
-    taken = v(m, "storage_water__withdrawal_volume")[0]
+    taken = v(m, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate")[0]
     # the first step takes the mean of no rate and the rate (SWMM's volume update), then the rate
     assert taken == pytest.approx(0.001 * (12 * 3600 - 7.5), rel=1e-12)
-    assert v(m, "storage_water__withdrawal_volume_since_mark")[0] == taken
-    assert v(m, "drainage_system_water__withdrawal_volume")[0] == taken
+    assert v(m, "storage-unit_water__since-mark_time_integral_of_withdrawal_volume_flow_rate")[0] == taken
+    assert v(m, "drainage-system_water__time_integral_of_withdrawal_volume_flow_rate")[0] == taken
     m.update_until(48 * 3600)
-    depth = v(m, "storage_water__depth")[0]
+    depth = v(m, "storage-unit_water__depth")[0]
     assert 0.2 - 0.001 * 15 / 100 <= depth <= 0.2       # at its floor, short of it by at most one step's water
-    taken = v(m, "storage_water__withdrawal_volume")[0]
-    assert v0 - v(m, "storage_water__volume")[0] == pytest.approx(taken, rel=2e-4)  # SWMM's own routing error
+    taken = v(m, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate")[0]
+    assert v0 - v(m, "storage-unit_water__volume")[0] == pytest.approx(taken, rel=2e-4)  # SWMM's own routing error
     c = m.continuity()["drainage_system"]
     assert c["withdrawal"] == taken and c["outflow"] == pytest.approx(0.0, abs=1e-9)   # nothing left by the weir
     assert abs(c["residual"]) < 2e-4 * taken
@@ -111,7 +111,7 @@ def test_a_withdrawal_is_kept_out_of_the_outflow(tank):
             _set(m, INPUT_WITHDRAWAL, q)
         m.update_until(24 * 3600)
         c = m.continuity()["drainage_system"]
-        assert c["outflow"] == pytest.approx(v(m, "outfall_water__outflow_volume")[0], rel=1e-6, abs=1e-6)
+        assert c["outflow"] == pytest.approx(v(m, "outfall_water__time_integral_of_volume_flow_rate")[0], rel=1e-6, abs=1e-6)
         res[q] = c
     assert res[0.002]["withdrawal"] > 100.0 and res[0.0]["withdrawal"] == 0.0
     assert abs(res[0.002]["residual"] - res[0.0]["residual"]) < 2e-4 * res[0.002]["withdrawal"]
@@ -124,11 +124,11 @@ def test_a_withdrawal_ends(tank):
     _set(m, INPUT_WITHDRAWAL, 0.0)
     m.update_until(7200)
     # the last step's rate ramps out over one step: half a step's water more
-    assert v(m, "storage_water__withdrawal_volume")[0] == pytest.approx(0.001 * 3600, rel=1e-12)
+    assert v(m, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate")[0] == pytest.approx(0.001 * 3600, rel=1e-12)
     assert not m._withdrawing()
-    vol = v(m, "storage_water__volume")[0]
+    vol = v(m, "storage-unit_water__volume")[0]
     m.update_until(3 * 3600)
-    assert v(m, "storage_water__volume")[0] == pytest.approx(vol, abs=1e-9)
+    assert v(m, "storage-unit_water__volume")[0] == pytest.approx(vol, abs=1e-9)
 
 
 def test_withdrawal_refusals(tank):
@@ -153,7 +153,7 @@ def test_a_dry_unit_gives_nothing(tank):
     m = tank(depth=0.0)
     _set(m, INPUT_WITHDRAWAL, 0.001)
     m.update_until(6 * 3600)
-    assert v(m, "storage_water__withdrawal_volume")[0] == 0.0
+    assert v(m, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate")[0] == 0.0
     c = m.continuity()["drainage_system"]
     assert abs(c["residual"]) < 1e-9
 
@@ -163,26 +163,26 @@ def test_step_by_step_is_the_same_as_to_a_time(tank):
     a = tank()
     _set(a, INPUT_WITHDRAWAL, 0.002)
     a.update_until(3600)
-    took_a, vol_a = v(a, "storage_water__withdrawal_volume")[0], v(a, "storage_water__volume")[0]
+    took_a, vol_a = v(a, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate")[0], v(a, "storage-unit_water__volume")[0]
     b = tank()
     _set(b, INPUT_WITHDRAWAL, 0.002)
     for _ in range(3600 // 15):
         b.update()
     assert b.get_current_time() == pytest.approx(3600.0)
-    assert v(b, "storage_water__withdrawal_volume")[0] == pytest.approx(took_a, rel=1e-12)
-    assert v(b, "storage_water__volume")[0] == pytest.approx(vol_a, rel=1e-9)
+    assert v(b, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate")[0] == pytest.approx(took_a, rel=1e-12)
+    assert v(b, "storage-unit_water__volume")[0] == pytest.approx(vol_a, rel=1e-9)
 
 
 def test_a_rate_above_what_the_unit_holds(tank):
     """Asked far more than a shallow unit holds with no minimum depth: it never takes more than it has, and no water
     is made."""
     m = tank(depth=0.05)                       # about 5 m3 in the tank
-    v0 = v(m, "storage_water__volume")[0]
+    v0 = v(m, "storage-unit_water__volume")[0]
     _set(m, INPUT_WITHDRAWAL, 10.0)            # 150 m3 a step asked
     m.update_until(600)
-    took = v(m, "storage_water__withdrawal_volume")[0]
+    took = v(m, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate")[0]
     assert 0.0 < took <= v0 * (1 + 2e-4)       # SWMM's own routing error; a cap of V/dt alone gave 7.5 m3 from 5
-    assert v(m, "storage_water__volume")[0] >= -1e-9
+    assert v(m, "storage-unit_water__volume")[0] >= -1e-9
     assert abs(m.continuity()["drainage_system"]["residual"]) < 1e-3 * took
 
 
@@ -192,6 +192,6 @@ def test_withdrawn_since_a_mark(tank):
     m.update_until(3600)
     m.mark()
     m.update_until(7200)
-    since = v(m, "storage_water__withdrawal_volume_since_mark")[0]
+    since = v(m, "storage-unit_water__since-mark_time_integral_of_withdrawal_volume_flow_rate")[0]
     assert since == pytest.approx(0.001 * 3600, rel=1e-12)
-    assert v(m, "drainage_system_water__withdrawal_volume_since_mark")[0] == since
+    assert v(m, "drainage-system_water__since-mark_time_integral_of_withdrawal_volume_flow_rate")[0] == since

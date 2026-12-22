@@ -23,13 +23,13 @@ We looked at three places:
 
 No public Python API for SWMM reads or sets the aquifer during a run, in either package.
 
-- **Infiltration** can be read. That is what this package gives (`subcatchment_water__infiltration_volume*`).
+- **Infiltration** can be read. That is what this package gives (`subcatchment_water__time_integral_of_infiltration_volume_flow_rate`).
 - **Groundwater flow to the drainage system** can be read only as a system total
-  (`drainage_system_water__groundwater_inflow_volume*`), or lumped into a node's lateral inflow.
+  (`drainage-system_water~incoming~groundwater__time_integral_of_volume_flow_rate`), or lumped into a node's lateral inflow.
 - **Water table, moisture, deep percolation and per-subcatchment groundwater flow** have no getter. SWMM's output
   file holds some of them, but only after the run.
 - **Setting:** nothing in the aquifer can be set. The only stand-in is a node's external inflow
-  (`node_set_total_inflow`, this package's `node_water__external_inflow_volume_flow_rate`), which SWMM books as
+  (`node_set_total_inflow`, this package's `node_water~incoming~external__volume_flow_rate`), which SWMM books as
   external inflow, not groundwater.
 
 The stock 0.17.0 wheel can still reach these hooks without a rebuild. Its `libswmm5` exports SWMM's internal

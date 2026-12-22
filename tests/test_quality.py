@@ -17,11 +17,11 @@ def test_variables(run):
     names = m.get_output_var_names()
     for p in ("tss", "tp"):
         for v in (f"outfall_water_{p}__mass_concentration", f"outfall_water_{p}__mass_flow_rate",
-                  f"outfall_water_{p}__outflow_mass", f"outfall_water_{p}__outflow_mass_since_mark"):
+                  f"outfall_water_{p}__time_integral_of_mass_flow_rate", f"outfall_water_{p}__since-mark_time_integral_of_mass_flow_rate"):
             assert v in names
     assert m.get_var_units("outfall_water_tss__mass_concentration") == "kg m-3"
     assert m.get_var_units("outfall_water_tss__mass_flow_rate") == "kg s-1"
-    assert m.get_var_units("outfall_water_tp__outflow_mass") == "kg"
+    assert m.get_var_units("outfall_water_tp__time_integral_of_mass_flow_rate") == "kg"
 
 
 @pytest.mark.parametrize("units", ["CMS", "CFS"])
@@ -40,16 +40,16 @@ def test_loads_are_concentration_times_flow_integrated(run, units):
         m.update_until(min(t + 37.0, DAY))
         dt_ = m.get_current_time() - t
         t = m.get_current_time()
-        q = value(m, "outfall_water__outflow_volume_flow_rate")
+        q = value(m, "outfall_water__volume_flow_rate")
         for p in loads:
             c = value(m, f"outfall_water_{p}__mass_concentration")
             np.testing.assert_allclose(value(m, f"outfall_water_{p}__mass_flow_rate"), q * c, rtol=1e-14)
             loads[p] += q * c * dt_
             np.testing.assert_allclose(
-                value(m, f"outfall_water_{p}__outflow_mass_last_update"), q * c * dt_, rtol=1e-9, atol=1e-15
+                value(m, f"outfall_water_{p}__last-update_time_integral_of_mass_flow_rate"), q * c * dt_, rtol=1e-9, atol=1e-15
             )
     for p, load in loads.items():
-        got = value(m, f"outfall_water_{p}__outflow_mass")
+        got = value(m, f"outfall_water_{p}__time_integral_of_mass_flow_rate")
         assert np.all(got > 0), p
         np.testing.assert_allclose(load, got, rtol=1e-11, err_msg=p)
 
@@ -59,7 +59,7 @@ def test_loads_match_swmm_report(run, units):
     """The run's outfall loads, against SWMM's outfall loading table."""
     m = run(units)
     m.update_until(m.get_end_time())
-    got = {p: value(m, f"outfall_water_{p}__outflow_mass") for p in ("tss", "tp")}
+    got = {p: value(m, f"outfall_water_{p}__time_integral_of_mass_flow_rate") for p in ("tss", "tp")}
     m.finalize()
     text = m.rpt_path.read_text()
     block = text[text.index("Outfall Loading Summary"):]
@@ -80,5 +80,5 @@ def test_cross_unit_loads(run):
     for u in ("CMS", "CFS"):
         m = run(u)
         m.update_until(m.get_end_time())
-        out[u] = value(m, "outfall_water_tp__outflow_mass")
+        out[u] = value(m, "outfall_water_tp__time_integral_of_mass_flow_rate")
     np.testing.assert_allclose(out["CMS"], out["CFS"], rtol=1e-3)

@@ -20,6 +20,8 @@ HOUR = 3600.0
 ROOF, LAWN, LOT = 0, 1, 2
 MM_H = 1e-3 / 3600.0                       # 1 mm/hr in m s-1
 SUB_VOLUMES = ("precipitation", "evaporation", "infiltration", "runoff")
+SUB_TOTAL = {k: f"subcatchment_water__time_integral_of_{k}_{'leq-' if k == 'precipitation' else ''}volume_flow_rate"
+             for k in SUB_VOLUMES}
 
 
 @pytest.fixture(autouse=True)
@@ -70,7 +72,7 @@ def _hourly(m: SwmmBmi, water=None) -> None:
 
 
 def _subs(m: SwmmBmi) -> dict[str, np.ndarray]:
-    return {k: value(m, f"subcatchment_water__{k}_volume") for k in SUB_VOLUMES}
+    return {k: value(m, SUB_TOTAL[k]) for k in SUB_VOLUMES}
 
 
 @pytest.mark.parametrize("flow_units", ["CMS", "CFS"])
@@ -80,14 +82,14 @@ def test_same_as_a_gage_of_its_own(tmp_path, flow_units):
     text = campus_inp(flow_units)
     m = _open(tmp_path / "set", text, added_water=["LAWN"])
     _hourly(m, _water)
-    got, added, area = _subs(m), value(m, "subcatchment_water__added_volume"), value(m, "subcatchment__area")
-    out = value(m, "outfall_water__outflow_volume")
+    got, added, area = _subs(m), value(m, "subcatchment_water~added__time_integral_of_volume_flow_rate"), value(m, "subcatchment__area")
+    out = value(m, "outfall_water__time_integral_of_volume_flow_rate")
     land = m.continuity()["land_surface"]
     m.finalize()
 
     f = _open(tmp_path / "file", _with_own_gage(text, "LAWN", _water))
     _hourly(f)
-    want, out_f, land_f = _subs(f), value(f, "outfall_water__outflow_volume"), f.continuity()["land_surface"]
+    want, out_f, land_f = _subs(f), value(f, "outfall_water__time_integral_of_volume_flow_rate"), f.continuity()["land_surface"]
     f.finalize()
 
     assert added.tolist() == [0.0, pytest.approx(3 * 4 * 3.0e-3 * area[LAWN], rel=1e-12), 0.0]
@@ -109,12 +111,12 @@ def test_on_a_subcatchments_lids(tmp_path):
     text = features_inp("CMS").replace("THREADS              1", "THREADS              1\nIGNORE_SNOWMELT      YES")
     m = _open(tmp_path / "set", text, added_water=["LAWN"])
     _hourly(m, _water)
-    got, out = _subs(m), value(m, "outfall_water__outflow_volume")
+    got, out = _subs(m), value(m, "outfall_water__time_integral_of_volume_flow_rate")
     drain = m.continuity()["land_surface"]["lid_drain"]
     m.finalize()
     f = _open(tmp_path / "file", _with_own_gage(text, "LAWN", _water))
     _hourly(f)
-    want, out_f = _subs(f), value(f, "outfall_water__outflow_volume")
+    want, out_f = _subs(f), value(f, "outfall_water__time_integral_of_volume_flow_rate")
     drain_f = f.continuity()["land_surface"]["lid_drain"]
     f.finalize()
     for k in SUB_VOLUMES[1:]:
@@ -135,13 +137,13 @@ def test_applies_from_the_time_set(tmp_path):
     for _ in range(10):                                # ten routing steps of 30 s
         m.update()
     assert m.get_current_time() == pytest.approx(4 * HOUR + 12 * 60)
-    assert value(m, "subcatchment_water__added_volume_since_mark")[LAWN] == pytest.approx(rate * area[LAWN] * 300, rel=1e-12)
+    assert value(m, "subcatchment_water~added__since-mark_time_integral_of_volume_flow_rate")[LAWN] == pytest.approx(rate * area[LAWN] * 300, rel=1e-12)
     m.update_until(7 * HOUR + 53 * 60)
     m.set_value_at_indices(INPUT_ADDED, np.array([LAWN]), np.array([0.0]))
     m.update_until(m.get_end_time())
-    added = value(m, "subcatchment_water__added_volume")
+    added = value(m, "subcatchment_water~added__time_integral_of_volume_flow_rate")
     assert added[LAWN] == pytest.approx(rate * area[LAWN] * (3 * HOUR + 46 * 60), rel=1e-12)
-    depth = value(m, "subcatchment_water__precipitation_volume") / area
+    depth = value(m, "subcatchment_water__time_integral_of_precipitation_leq-volume_flow_rate") / area
     np.testing.assert_allclose(depth, depth[0], rtol=1e-12)
     m.finalize()
 
@@ -157,10 +159,10 @@ def test_since_mark_and_the_land_surface(tmp_path):
             h = m.get_current_time() / HOUR
             m.set_value(INPUT_ADDED, np.array([0.0, _water(h), 1.0 if 20 <= h % 24 else 0.0]) * MM_H)
             m.update_until(m.get_current_time() + HOUR)
-        days.append(value(m, "subcatchment_water__added_volume_since_mark"))
-    total = value(m, "subcatchment_water__added_volume")
+        days.append(value(m, "subcatchment_water~added__since-mark_time_integral_of_volume_flow_rate"))
+    total = value(m, "subcatchment_water~added__time_integral_of_volume_flow_rate")
     np.testing.assert_allclose(np.sum(days, axis=0), total, rtol=1e-12)
-    assert value(m, "land_surface_water__added_volume")[0] == pytest.approx(total.sum(), rel=1e-12)
+    assert value(m, "land_surface_water~added__time_integral_of_volume_flow_rate")[0] == pytest.approx(total.sum(), rel=1e-12)
     land = m.continuity()["land_surface"]
     m.finalize()
     b = _open(tmp_path / "b", campus_inp("CMS"))
@@ -178,8 +180,8 @@ def test_a_rerun_is_the_same_to_the_byte(tmp_path):
     for k in range(2):
         m = _open(tmp_path / str(k), campus_inp("CMS", days=2), added_water=["LAWN"])
         _hourly(m, _water)
-        runs.append({**_subs(m), "added": value(m, "subcatchment_water__added_volume"),
-                     "out": value(m, "outfall_water__outflow_volume")})
+        runs.append({**_subs(m), "added": value(m, "subcatchment_water~added__time_integral_of_volume_flow_rate"),
+                     "out": value(m, "outfall_water__time_integral_of_volume_flow_rate")})
         m.finalize()
     for key in runs[0]:
         assert runs[0][key].tobytes() == runs[1][key].tobytes(), key
@@ -198,7 +200,7 @@ def test_the_models_own_gages_and_files(tmp_path):
     assert not copies[0].exists()
     b = _open(tmp_path / "b", campus_inp("CMS"))
     assert INPUT_ADDED not in b.get_input_var_names()
-    assert "subcatchment_water__added_volume" not in b.get_output_var_names()
+    assert "subcatchment_water~added__time_integral_of_volume_flow_rate" not in b.get_output_var_names()
     assert "added_water" not in b.continuity()["land_surface"]
     b.finalize()
 
@@ -210,7 +212,7 @@ def test_toml(tmp_path):
     m.initialize(str(tmp_path / "model.toml"))
     m.set_value_at_indices(INPUT_ADDED, np.array([LAWN]), np.array([MM_H]))
     m.update_until(HOUR)
-    assert value(m, "subcatchment_water__added_volume")[LAWN] == pytest.approx(
+    assert value(m, "subcatchment_water~added__time_integral_of_volume_flow_rate")[LAWN] == pytest.approx(
         1e-3 * value(m, "subcatchment__area")[LAWN], rel=1e-12)
     m.finalize()
 
@@ -237,10 +239,10 @@ def test_refused(tmp_path):
 def test_beside_a_withdrawal(tmp_path):
     """A storage unit's withdrawal and added water in one run: each booked, both balances closing."""
     m = _open(tmp_path, campus_inp("CMS", days=1), added_water=["LOT"])
-    m.set_value("storage_water__withdrawal_volume_flow_rate", np.array([0.002]))
+    m.set_value("storage-unit_water__withdrawal_volume_flow_rate", np.array([0.002]))
     m.set_value_at_indices(INPUT_ADDED, np.array([LOT]), np.array([2.0 * MM_H]))
     m.update_until(m.get_end_time())
-    assert value(m, "subcatchment_water__added_volume")[LOT] == pytest.approx(
+    assert value(m, "subcatchment_water~added__time_integral_of_volume_flow_rate")[LOT] == pytest.approx(
         2e-3 * value(m, "subcatchment__area")[LOT] * 24, rel=1e-12)
     c = m.continuity()
     assert c["drainage_system"]["withdrawal"] > 0
