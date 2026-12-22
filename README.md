@@ -28,7 +28,7 @@ that must conserve.
 **Status:** 0.5.0, released 2026-12-18 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
-- the suite: 184 tests, run on a three-day test campus written in all six flow units, the same campus in winter
+- the suite: 188 tests, run on a three-day test campus written in all six flow units, the same campus in winter
   (snow, RDII, an LID, a pump under a control rule), and seven public models (EPA's examples and pyswmm's test
   models);
 - CSDMS's BMI conformance tests, on the campus and on each public model;
@@ -238,6 +238,10 @@ SWMM's: it read each version's inputs with differently rounded factors. Setting 
 water into all six, to 1e-12.
 
 ## Variables
+
+Names follow the CSDMS Standard Names rules (object, `__`, quantity). The CSDMS registry was last changed in 2016,
+so all of them are new names, built by the rules. [docs/standard-names.md](docs/standard-names.md) lists each
+variable with its units, its status against the registry, the closest registry name and the SWMM value behind it.
 
 Grids are point sets, one per kind of SWMM object, in the order of the `.inp`. `object_ids(grid)` gives the names,
 and `get_object_index(var, name)` gives a name's index. `get_grid_x` and `get_grid_y` give the `.inp`'s map
