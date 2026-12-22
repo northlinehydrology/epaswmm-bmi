@@ -23,7 +23,7 @@ import numpy as np
 import pytest
 
 from epaswmm_bmi import SwmmBmi
-from epaswmm_bmi.units import FT3
+from epaswmm_bmi.units import CONC_QUANTITY, FT3
 
 from conftest import finite, report_continuity
 from models import write_features
@@ -199,7 +199,8 @@ def test_loads_against_outfall_table(model_path):
     for k, name in enumerate(out["outfalls"]):
         row = re.search(rf"^\s+{re.escape(name)}\s+(\d.*)$", block, re.M).group(1).split()
         for p, pol in enumerate(out["pollutants"]):
-            got = out["values"][f"outfall_water_{_slug(pol)}__time_integral_of_mass_flow_rate"][k]
+            q = CONC_QUANTITY[out["conc_units"][p]]
+            got = out["values"][f"outfall_water_{_slug(pol)}__time_integral_of_{q}_flow_rate"][k]
             _check_printed(got, float(row[4 + p]), out["conc_units"][p], to_kg, (name, pol))
 
 
@@ -217,7 +218,8 @@ def test_washoff_against_report(model_path):
     for k, name in enumerate(out["subcatchments"]):
         row = re.search(rf"^\s+{re.escape(name)}\s+(-?\d.*)$", block, re.M).group(1).split()
         for p, pol in enumerate(out["pollutants"]):
-            got = out["values"][f"subcatchment_water_{_slug(pol)}__time_integral_of_washoff_mass_flow_rate"][k]
+            q = CONC_QUANTITY[out["conc_units"][p]]
+            got = out["values"][f"subcatchment_water_{_slug(pol)}__time_integral_of_washoff_{q}_flow_rate"][k]
             _check_printed(got, float(row[p]), out["conc_units"][p], to_kg, (name, pol))
 
 

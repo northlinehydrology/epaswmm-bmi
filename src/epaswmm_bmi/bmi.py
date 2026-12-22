@@ -26,7 +26,7 @@ from swmm.toolkit import solver as S
 from . import added as _add
 from . import groundwater as _gw
 from . import inp as _inp
-from .units import CONC_SI_UNITS, FLOW_UNITS, FT, LOAD_SI_UNITS, Units
+from .units import CONC_QUANTITY, CONC_SI_UNITS, FLOW_UNITS, FT, LOAD_SI_UNITS, Units
 
 GRID_SUBCATCH, GRID_NODE, GRID_OUTFALL, GRID_STORAGE, GRID_GAGE, GRID_LINK, GRID_SYSTEM = range(7)
 _GRID_OBJECTS = {
@@ -118,7 +118,8 @@ class SwmmBmi(Bmi):
     Time is in seconds since the model's START_DATE and START_TIME. ``update``
     takes one SWMM routing step; ``update_until(t)`` lands exactly on ``t``
     (whole seconds), shortening SWMM's last routing step to get there.
-    Every value is in SI: m, m2, m3, m3 s-1, m s-1, kg, kg m-3, kg s-1.
+    Every value is in SI: m, m2, m3, m3 s-1, m s-1, kg, kg m-3, kg s-1 (count, count m-3, count s-1 for a
+    count pollutant, whose names say number in place of mass).
 
     ``last_update=False`` (or ``last_update = false`` in the TOML) drops the
     ``last-update_time_integral_of_`` totals, so ``update()`` no longer reads SWMM's totals
@@ -551,11 +552,13 @@ class SwmmBmi(Bmi):
         v["outfall_water__volume_flow_rate"] = _Var(
             GRID_OUTFALL, "m3 s-1", node(N.TOTAL_INFLOW, u.flow, self._outfalls)
         )
+        # a pollutant's quantity follows its units in the .inp: mass (MG/L, UG/L) or number (#/L)
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
-            v[f"outfall_water_{slug}__mass_concentration"] = _Var(
+            q = CONC_QUANTITY[cu]
+            v[f"outfall_water_{slug}__{q}_concentration"] = _Var(
                 GRID_OUTFALL, CONC_SI_UNITS[cu], self._outfall_conc(p)
             )
-            v[f"outfall_water_{slug}__mass_flow_rate"] = _Var(
+            v[f"outfall_water_{slug}__{q}_flow_rate"] = _Var(
                 GRID_OUTFALL, CONC_SI_UNITS[cu].replace(" m-3", " s-1"), self._outfall_load_rate(p)
             )
 
@@ -616,12 +619,13 @@ class SwmmBmi(Bmi):
         for key, _, name in _RUNOFF_TERMS:
             cum.append((f"surf.{key}", GRID_SYSTEM, name, "m3"))
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
-            cum.append((f"sub.load.{p}", GRID_SUBCATCH, f"subcatchment_water_{slug}__time_integral_of_washoff_mass_flow_rate",
+            q = CONC_QUANTITY[cu]
+            cum.append((f"sub.load.{p}", GRID_SUBCATCH, f"subcatchment_water_{slug}__time_integral_of_washoff_{q}_flow_rate",
                         LOAD_SI_UNITS[cu]))
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
             if not self._has_node_stats:
                 break
-            cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__time_integral_of_mass_flow_rate",
+            cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__time_integral_of_{CONC_QUANTITY[cu]}_flow_rate",
                         LOAD_SI_UNITS[cu]))
         for key, grid, total, units in cum:
             for w in WINDOWS:

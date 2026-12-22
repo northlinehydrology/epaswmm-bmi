@@ -51,7 +51,7 @@ the campus's water the same day):
    | Account | Read from epaswmm-bmi | Goes to |
    |---|---|---|
    | Outfall water | `outfall_water__since-mark_time_integral_of_volume_flow_rate`, per outfall | The channel the outfall drains to: a SWAT+ point source for day *d* (volume / 86,400 s), or added to a replayed flowpath |
-   | Outfall loads | `outfall_water_<species>__since-mark_time_integral_of_mass_flow_rate` | The same point source's loads, species by species, as masses, never concentrations |
+   | Outfall loads | `outfall_water_<species>__since-mark_time_integral_of_mass_flow_rate` (`number_flow_rate` for a count pollutant) | The same point source's loads, species by species, as masses, never concentrations |
    | Flooding | `node_water__since-mark_time_integral_of_flooding_volume_flow_rate` | The same channel as overland flow, the same day; or kept in SWMM by running with ALLOW_PONDING YES. Never dropped |
    | Infiltration | `subcatchment_water__since-mark_time_integral_of_infiltration_volume_flow_rate` | MODFLOW 6 recharge on the cells under each subcatchment, by an area map whose areas equal SWMM's |
    | Pond seepage | `storage-unit_water__since-mark_time_integral_of_exfiltration_volume_flow_rate` | MODFLOW 6 recharge on the cells under each pond |

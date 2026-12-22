@@ -10,7 +10,7 @@ Since 0.6.0 the names are the ones the other Northline wrappers (swatplus-bmi, h
 same quantity, so a coupler can join them by name. The conventions:
 
 - A total is a time integral of a rate (`time_integral_of_` on the quantity), and the rate follows the total's
-  dimension: a volume integrates a `volume_flow_rate`, a mass a `mass_flow_rate`.
+  dimension: a volume integrates a `volume_flow_rate`, a mass a `mass_flow_rate`, a count a `number_flow_rate`.
 - The window is a prefix on that: `time_integral_of_` alone is since the run's start,
   `since-mark_time_integral_of_` since the last `mark()`, and `last-update_time_integral_of_` over the last
   `update()` or `update_until()`. `epaswmm_bmi.windowed(name, SINCE_MARK)` turns a since-start name into another
@@ -24,7 +24,8 @@ same quantity, so a coupler can join them by name. The conventions:
   water table is the registry's `sat-zone_top`.
 
 `tests/test_standard_names.py` holds this table to the wrapper: every name passes the CSDMS grammar, the table lists
-exactly the names the BMI returns, and each row's status matches the pinned registry.
+exactly the names the BMI returns (on the test campus, and on the campus in winter for a count pollutant), and each
+row's status matches the pinned registry.
 
 The columns:
 
@@ -39,13 +40,19 @@ The columns:
 `<pollutant>` stands for each pollutant's name in lower case, with any run of other characters made a hyphen
 (`TSS` becomes `tss`). Pollutant names come from the model, so these are never on the registry.
 
+A pollutant's quantity follows its units in the `.inp`. A pollutant in MG/L or UG/L is a mass:
+`mass_concentration` (kg m-3), `mass_flow_rate` (kg s-1) and its totals (kg). A count pollutant in #/L (bacteria,
+say) is a number of organisms: `number_concentration` (count m-3), `number_flow_rate` (count s-1) and its totals
+(count). The table lists both forms of each; a model gives one or the other for each pollutant, so a model with TSS
+in MG/L and E. coli in #/L has `outfall_water_tss__mass_concentration` and
+`outfall_water_ecoli__number_concentration`. Up to 0.5.0 a count pollutant had the mass names with count units.
 
 Some variables are offered only in some models (README, Variables): the aquifer variables where the model has
 `[GROUNDWATER]` and the hooks load (not on Windows); the added water with `added_water`; node lateral inflow and
 flooding totals, storage losses and outfall loads only in a model with links; the `last-update_` totals unless
 `last_update=False`; nothing on a grid with no objects.
 
-There are 139 names: 1 on the registry, 138 new.
+There are 147 names: 1 on the registry, 146 new.
 
 | BMI name | in/out | units | status | closest registry name | model variable | meaning |
 |---|---|---|---|---|---|---|
@@ -70,8 +77,10 @@ There are 139 names: 1 on the registry, 138 new.
 | `node_water__flooding_volume_flow_rate` | out | m3 s-1 | new |  | `node_get_result(FLOOD)` | Water overflowing the node (lost or ponded, as the model sets). |
 | `node_water~incoming~external__volume_flow_rate` | in | m3 s-1 | new |  | `node_set_total_inflow` | Inflow put into the node, on top of any inflow the `.inp` gives it. Holds until set again. |
 | `outfall_water__volume_flow_rate` | out | m3 s-1 | new | `basin_outlet_water_x-section__volume_flow_rate` | `node_get_result(TOTAL_INFLOW)` at the outfall | Water leaving the system through the outfall. |
-| `outfall_water_<pollutant>__mass_concentration` | out | kg m-3 (count m-3) | new | `channel_water_sediment~suspended__mass_concentration` | `node_get_pollutant(QUALITY)` at the outfall | The pollutant's concentration in the outfall's water (count per m3 for a count pollutant). |
-| `outfall_water_<pollutant>__mass_flow_rate` | out | kg s-1 (count s-1) | new | `basin_outlet_water_sediment~suspended__mass_flow_rate` | outfall flow times `node_get_pollutant(QUALITY)` | The pollutant's load leaving through the outfall: flow times concentration. |
+| `outfall_water_<pollutant>__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | `node_get_pollutant(QUALITY)` at the outfall | The pollutant's mass concentration in the outfall's water. A pollutant in MG/L or UG/L. |
+| `outfall_water_<pollutant>__number_concentration` | out | count m-3 | new | `human_blood_cell~white__number_concentration` | `node_get_pollutant(QUALITY)` at the outfall | The pollutant's number concentration in the outfall's water. A count pollutant (#/L). |
+| `outfall_water_<pollutant>__mass_flow_rate` | out | kg s-1 | new | `basin_outlet_water_sediment~suspended__mass_flow_rate` | outfall flow times `node_get_pollutant(QUALITY)` | The pollutant's load leaving through the outfall: flow times concentration. A pollutant in MG/L or UG/L. |
+| `outfall_water_<pollutant>__number_flow_rate` | out | count s-1 | new |  | outfall flow times `node_get_pollutant(QUALITY)` | The organisms leaving through the outfall per second: flow times concentration. A count pollutant (#/L). |
 | `storage-unit_water__volume` | out | m3 | new | `tank~storage~open-top_water__volume` | `node_get_result(VOLUME)` at the storage unit | Water held in the storage unit. |
 | `storage-unit_water__depth` | out | m | new | `tank~storage~open-top_water__depth` | `node_get_result(DEPTH)` at the storage unit | Water depth in the storage unit. |
 | `storage-unit_water__withdrawal_volume_flow_rate` | in | m3 s-1 | new |  | wrapper: a negative `node_set_total_inflow` at each routing step | Withdrawal asked of the storage unit. Taken while its depth is above the threshold depth, never more than it holds. Holds until set again. |
@@ -182,16 +191,23 @@ There are 139 names: 1 on the registry, 138 new.
 | `land_surface_water__time_integral_of_snow-removal_volume_flow_rate` | out | m3 | new |  | `system_get_runoff_totals().snowRemoved` times total area | Snow removed from the system by plowing, as liquid water, since the run's start. |
 | `land_surface_water__since-mark_time_integral_of_snow-removal_volume_flow_rate` | out | m3 | new |  | `system_get_runoff_totals().snowRemoved` times total area | Snow removed from the system by plowing, as liquid water, since the last `mark()`. |
 | `land_surface_water__last-update_time_integral_of_snow-removal_volume_flow_rate` | out | m3 | new |  | `system_get_runoff_totals().snowRemoved` times total area | Snow removed from the system by plowing, as liquid water, over the last `update()` or `update_until()`. |
-| `subcatchment_water_<pollutant>__time_integral_of_washoff_mass_flow_rate` | out | kg (count) | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The pollutant washed off the subcatchment (count for a count pollutant), since the run's start. |
-| `subcatchment_water_<pollutant>__since-mark_time_integral_of_washoff_mass_flow_rate` | out | kg (count) | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The pollutant washed off the subcatchment (count for a count pollutant), since the last `mark()`. |
-| `subcatchment_water_<pollutant>__last-update_time_integral_of_washoff_mass_flow_rate` | out | kg (count) | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The pollutant washed off the subcatchment (count for a count pollutant), over the last `update()` or `update_until()`. |
-| `outfall_water_<pollutant>__time_integral_of_mass_flow_rate` | out | kg (count) | new |  | `outfall_get_stats().totalLoad` | The pollutant out through the outfall (count for a count pollutant), since the run's start. |
-| `outfall_water_<pollutant>__since-mark_time_integral_of_mass_flow_rate` | out | kg (count) | new |  | `outfall_get_stats().totalLoad` | The pollutant out through the outfall (count for a count pollutant), since the last `mark()`. |
-| `outfall_water_<pollutant>__last-update_time_integral_of_mass_flow_rate` | out | kg (count) | new |  | `outfall_get_stats().totalLoad` | The pollutant out through the outfall (count for a count pollutant), over the last `update()` or `update_until()`. |
+| `subcatchment_water_<pollutant>__time_integral_of_washoff_mass_flow_rate` | out | kg | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The pollutant washed off the subcatchment, since the run's start. A pollutant in MG/L or UG/L. |
+| `subcatchment_water_<pollutant>__time_integral_of_washoff_number_flow_rate` | out | count | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The organisms washed off the subcatchment, since the run's start. A count pollutant (#/L). |
+| `subcatchment_water_<pollutant>__since-mark_time_integral_of_washoff_mass_flow_rate` | out | kg | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The pollutant washed off the subcatchment, since the last `mark()`. A pollutant in MG/L or UG/L. |
+| `subcatchment_water_<pollutant>__since-mark_time_integral_of_washoff_number_flow_rate` | out | count | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The organisms washed off the subcatchment, since the last `mark()`. A count pollutant (#/L). |
+| `subcatchment_water_<pollutant>__last-update_time_integral_of_washoff_mass_flow_rate` | out | kg | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The pollutant washed off the subcatchment, over the last `update()` or `update_until()`. A pollutant in MG/L or UG/L. |
+| `subcatchment_water_<pollutant>__last-update_time_integral_of_washoff_number_flow_rate` | out | count | new |  | `subcatch_get_pollutant(TOTAL_LOAD)`, corrected for the toolkit's double conversion | The organisms washed off the subcatchment, over the last `update()` or `update_until()`. A count pollutant (#/L). |
+| `outfall_water_<pollutant>__time_integral_of_mass_flow_rate` | out | kg | new |  | `outfall_get_stats().totalLoad` | The pollutant out through the outfall, since the run's start. A pollutant in MG/L or UG/L. |
+| `outfall_water_<pollutant>__time_integral_of_number_flow_rate` | out | count | new |  | `outfall_get_stats().totalLoad` | The organisms out through the outfall, since the run's start. A count pollutant (#/L). |
+| `outfall_water_<pollutant>__since-mark_time_integral_of_mass_flow_rate` | out | kg | new |  | `outfall_get_stats().totalLoad` | The pollutant out through the outfall, since the last `mark()`. A pollutant in MG/L or UG/L. |
+| `outfall_water_<pollutant>__since-mark_time_integral_of_number_flow_rate` | out | count | new |  | `outfall_get_stats().totalLoad` | The organisms out through the outfall, since the last `mark()`. A count pollutant (#/L). |
+| `outfall_water_<pollutant>__last-update_time_integral_of_mass_flow_rate` | out | kg | new |  | `outfall_get_stats().totalLoad` | The pollutant out through the outfall, over the last `update()` or `update_until()`. A pollutant in MG/L or UG/L. |
+| `outfall_water_<pollutant>__last-update_time_integral_of_number_flow_rate` | out | count | new |  | `outfall_get_stats().totalLoad` | The organisms out through the outfall, over the last `update()` or `update_until()`. A count pollutant (#/L). |
 
 ## Renamed in 0.6.0
 
-120 of the 0.5.0 names were renamed, with no aliases (0.5.0 name, then 0.6.0 name).
+120 of the 0.5.0 names were renamed, with no aliases (0.5.0 name, then 0.6.0 name). The four pollutant
+families with a count pollutant also take the number names above.
 
 - `subcatchment_water__added_volume_flux` -> `subcatchment_water~added__volume_flux`
 - `subcatchment_aquifer_water_table__elevation` -> `subcatchment_aquifer_sat-zone_top__elevation`

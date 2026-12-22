@@ -12,7 +12,7 @@ from epaswmm_bmi import SwmmBmi
 from epaswmm_bmi import added as A
 from epaswmm_bmi import groundwater as G
 
-from models import write_campus
+from models import write_campus, write_features
 
 ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / "docs" / "standard-names.md"
@@ -30,16 +30,22 @@ def _registry() -> set[str]:
 
 @pytest.fixture(scope="module")
 def bmi(tmp_path_factory):
-    """Every name the BMI returns, on the campus with everything on that this platform offers: (outputs, inputs,
-    units, pollutant slugs)."""
+    """Every name the BMI returns, on the campus with everything on that this platform offers, and on the campus in
+    winter, which adds a count pollutant (E. coli, #/L): (outputs, inputs, units, pollutant slugs)."""
     folder = tmp_path_factory.mktemp("names")
-    m = SwmmBmi(added_water=None if A.WHY_NOT else True)
-    m.initialize(str(write_campus(folder, "CMS")))
-    try:
-        outs = m.get_output_var_names()
-        return outs, m.get_input_var_names(), {n: m.get_var_units(n) for n in outs}, list(m._pslug)
-    finally:
-        m.finalize()
+    outs, ins, units, slugs = [], [], {}, []
+    for write, kw in ((write_campus, {"added_water": None if A.WHY_NOT else True}), (write_features, {})):
+        m = SwmmBmi(**kw)
+        m.initialize(str(write(folder, "CMS")))
+        try:
+            got = m.get_output_var_names()
+            outs += [n for n in got if n not in outs]
+            ins += [n for n in m.get_input_var_names() if n not in ins]
+            units.update({n: m.get_var_units(n) for n in got})
+            slugs += [s for s in m._pslug if s not in slugs]
+        finally:
+            m.finalize()
+    return outs, ins, units, slugs
 
 
 def _generic(name: str, slugs: list[str]) -> str:
@@ -109,3 +115,17 @@ def test_status_matches_the_registry():
     text = DOC.read_text(encoding="utf-8")
     assert f"There are {len(rows)} names: {n_reg} on the registry, {len(rows) - n_reg} new." in text
 
+
+def test_a_pollutant_is_named_by_its_units(bmi):
+    """A mass pollutant (MG/L, UG/L) has the mass names; a count pollutant (#/L) the number names, in count units."""
+    outs, _, units, _ = bmi
+    for p, q, conc, rate, total in (("tss", "mass", "kg m-3", "kg s-1", "kg"),
+                                    ("ecoli", "number", "count m-3", "count s-1", "count")):
+        other = "number" if q == "mass" else "mass"
+        assert units[f"outfall_water_{p}__{q}_concentration"] == conc
+        assert units[f"outfall_water_{p}__{q}_flow_rate"] == rate
+        for w in ("", "since-mark_", "last-update_"):
+            assert units[f"outfall_water_{p}__{w}time_integral_of_{q}_flow_rate"] == total
+            assert units[f"subcatchment_water_{p}__{w}time_integral_of_washoff_{q}_flow_rate"] == total
+        assert not [n for n in outs if n.startswith(f"outfall_water_{p}__") and f"{other}_" in n], p
+        assert not [n for n in outs if n.startswith(f"subcatchment_water_{p}__") and f"{other}_" in n], p

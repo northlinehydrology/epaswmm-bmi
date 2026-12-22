@@ -55,6 +55,8 @@ SWMM_L_PER_FT3 = 28.317
 CONC_TO_SI = {"MG/L": 1.0e-3, "UG/L": 1.0e-6, "#/L": 1.0e3}
 CONC_SI_UNITS = {"MG/L": "kg m-3", "UG/L": "kg m-3", "#/L": "count m-3"}
 LOAD_SI_UNITS = {"MG/L": "kg", "UG/L": "kg", "#/L": "count"}
+# What a pollutant's variables measure, by its units: a mass, or a number of organisms (count).
+CONC_QUANTITY = {"MG/L": "mass", "UG/L": "mass", "#/L": "number"}
 # swmm-toolkit's ConcUnits order: MG, UG, COUNT, NONE.
 CONC_UNITS_BY_CODE = ("MG/L", "UG/L", "#/L", "NONE")
 

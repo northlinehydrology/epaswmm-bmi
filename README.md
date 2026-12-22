@@ -28,7 +28,7 @@ that must conserve.
 **Status:** 0.5.0, released 2026-12-18 ([PyPI](https://pypi.org/project/epaswmm-bmi/), [Zenodo](https://doi.org/10.5281/zenodo.24705699)). It works with SWMM 5.2.4 as built in swmm-toolkit 0.17.0
 ([COMPATIBILITY.md](COMPATIBILITY.md)). CI runs it on Linux, macOS and Windows, with these checks:
 
-- the suite: 188 tests, run on a three-day test campus written in all six flow units, the same campus in winter
+- the suite: 189 tests, run on a three-day test campus written in all six flow units, the same campus in winter
   (snow, RDII, an LID, a pump under a control rule), and seven public models (EPA's examples and pyswmm's test
   models);
 - CSDMS's BMI conformance tests, on the campus and on each public model;
@@ -277,8 +277,8 @@ coordinates, or NaN where it has none.
 | `node_water~incoming__volume_flow_rate`, `node_water~incoming~lateral__volume_flow_rate`, `node_water~outgoing__volume_flow_rate`, `node_water__flooding_volume_flow_rate` | 1 | m3 s-1 |
 | `node_water~incoming~external__volume_flow_rate` (input) | 1 | m3 s-1 |
 | `outfall_water__volume_flow_rate` | 2 | m3 s-1 |
-| `outfall_water_<pollutant>__mass_concentration` | 2 | kg m-3 (count m-3) |
-| `outfall_water_<pollutant>__mass_flow_rate` (flow times concentration) | 2 | kg s-1 |
+| `outfall_water_<pollutant>__mass_concentration` (`__number_concentration` for a count pollutant) | 2 | kg m-3 (count m-3) |
+| `outfall_water_<pollutant>__mass_flow_rate` (`__number_flow_rate`; flow times concentration) | 2 | kg s-1 (count s-1) |
 | `storage-unit_water__volume`, `storage-unit_water__depth` | 3 | m3, m |
 | `storage-unit_water__withdrawal_volume_flow_rate` (input), `storage-unit_water__withdrawal_threshold_depth` (input) | 3 | m3 s-1, m |
 | `atmosphere_water__precipitation_leq-volume_flux` (input) | 4 | m s-1 |
@@ -302,15 +302,18 @@ The table gives the since-start names. `epaswmm_bmi.windowed(name, SINCE_MARK)` 
 | `subcatchment_aquifer_water__time_integral_of_deep_percolation_volume_flow_rate`, `subcatchment_aquifer_water~outgoing~lateral__time_integral_of_volume_flow_rate` (0 without an aquifer) | 0 | m3 |
 | `node_water~incoming__time_integral_of_volume_flow_rate`, `node_water~incoming~lateral__time_integral_of_volume_flow_rate`, `node_water__time_integral_of_flooding_volume_flow_rate` | 1 | m3 |
 | `outfall_water__time_integral_of_volume_flow_rate` | 2 | m3 |
-| `subcatchment_water_<pollutant>__time_integral_of_washoff_mass_flow_rate` | 0 | kg (count) |
-| `outfall_water_<pollutant>__time_integral_of_mass_flow_rate` | 2 | kg (count) |
+| `subcatchment_water_<pollutant>__time_integral_of_washoff_mass_flow_rate` (`..._washoff_number_flow_rate` for a count pollutant) | 0 | kg (count) |
+| `outfall_water_<pollutant>__time_integral_of_mass_flow_rate` (`..._number_flow_rate` for a count pollutant) | 2 | kg (count) |
 | `storage-unit_water__time_integral_of_{evaporation,exfiltration,withdrawal}_volume_flow_rate` | 3 | m3 |
 | `drainage-system_water~incoming~{dry-weather,wet-weather,groundwater,rdii,external}__time_integral_of_volume_flow_rate`, `drainage-system_water~outgoing__time_integral_of_volume_flow_rate`, `drainage-system_water__time_integral_of_{flooding,evaporation,exfiltration,withdrawal}_volume_flow_rate` | 6 | m3 |
 | `land_surface_water__time_integral_of_{precipitation_leq-volume,runon_volume,evaporation_volume,infiltration_volume,runoff_volume,lid-drain_volume,snow-removal_volume}_flow_rate` | 6 | m3 |
 | `land_surface_water~added__time_integral_of_volume_flow_rate` (with `added_water`) | 6 | m3 |
 
 `<pollutant>` is the pollutant's name in lower case, with any run of other characters made a hyphen (`TSS` becomes
-`tss`).
+`tss`). A pollutant's names follow its units in the `.inp`: a pollutant in MG/L or UG/L is a mass
+(`mass_concentration`, `mass_flow_rate`, kg), and a count pollutant in #/L is a number of organisms
+(`number_concentration`, `number_flow_rate`, count). So `outfall_water_tss__mass_concentration` and
+`outfall_water_ecoli__number_concentration` sit side by side in a model with both.
 
 `continuity()` returns SWMM's runoff and routing continuity since the start, in m3:
 
