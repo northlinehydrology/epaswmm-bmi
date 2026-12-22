@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.0 (unreleased)
+
+- Renamed: the variables are CSDMS Standard Names, the same ones the other Northline wrappers use for the same
+  quantity. 120 of 139 names change, with no aliases; docs/standard-names.md lists each old and new name.
+  - Totals are time integrals of a rate, with the window as a prefix: `..._water__time_integral_of_...` since the
+    start, `since-mark_time_integral_of_` and `last-update_time_integral_of_` in place of the `_since_mark` and
+    `_last_update` suffixes. `epaswmm_bmi.windowed(name, SINCE_MARK)` gives another window's name.
+  - Inflow and outflow go on the object (`node_water~incoming__volume_flow_rate`,
+    `drainage-system_water~incoming~rdii__...`), water put in is `~added`, `storage_water` is `storage-unit_water`,
+    `drainage_system_water` is `drainage-system_water`, a gage's rain is
+    `atmosphere_water__precipitation_leq-volume_flux`, and an aquifer's water table is
+    `subcatchment_aquifer_sat-zone_top__elevation`.
+- A count pollutant (#/L) is named by its units: `outfall_water_<pollutant>__number_concentration` (count m-3),
+  `__number_flow_rate` (count s-1), and the time integrals of the number flow rates (count). Up to 0.5.0 it had the
+  mass names with count units. Mass pollutants keep the mass names.
+
 ## 0.5.0 (2026-12-18)
 
 - Water added on a subcatchment during the run, as rain is (`subcatchment_water__added_volume_flux`, m s-1 over the
