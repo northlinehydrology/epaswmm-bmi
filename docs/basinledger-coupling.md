@@ -39,10 +39,10 @@ the campus's water the same day):
 
 1. **Forcing.** At setup, write SWMM's rain gage and evaporation series from the study's one forcing: hourly
    precipitation, and daily potential evaporation, at the footprint. A daily check is booked: SWMM's precipitation
-   since the mark (`land_surface_water__precipitation_volume_since_mark`) equals the forcing's depth on the
+   since the mark (`land_surface_water__since-mark_time_integral_of_precipitation_leq-volume_flow_rate`) equals the forcing's depth on the
    footprint times SWMM's area. It catches a gage that reads the wrong series or the wrong units. Rain can instead be
-   set hour by hour through `rain_gage_water__precipitation_leq-volume_flux`, for a forcing produced during the run.
-2. **Inputs.** Set any of the day's water from other models with `node_water__external_inflow_volume_flow_rate`: a
+   set hour by hour through `atmosphere_water__precipitation_leq-volume_flux`, for a forcing produced during the run.
+2. **Inputs.** Set any of the day's water from other models with `node_water~incoming~external__volume_flow_rate`: a
    user's return to the storm system, or a water main break. Set the day's volume over 86,400 s.
 3. **Run.** `mark()`, then `update_until(next_midnight())`. SWMM takes its own routing steps (seconds to minutes) and
    the last one is cut to end at midnight.
@@ -50,13 +50,13 @@ the campus's water the same day):
 
    | Account | Read from epaswmm-bmi | Goes to |
    |---|---|---|
-   | Outfall water | `outfall_water__outflow_volume_since_mark`, per outfall | The channel the outfall drains to: a SWAT+ point source for day *d* (volume / 86,400 s), or added to a replayed flowpath |
-   | Outfall loads | `outfall_water_<species>__outflow_mass_since_mark` | The same point source's loads, species by species, as masses, never concentrations |
-   | Flooding | `node_water__flooding_volume_since_mark` | The same channel as overland flow, the same day; or kept in SWMM by running with ALLOW_PONDING YES. Never dropped |
-   | Infiltration | `subcatchment_water__infiltration_volume_since_mark` | MODFLOW 6 recharge on the cells under each subcatchment, by an area map whose areas equal SWMM's |
-   | Pond seepage | `storage_water__exfiltration_volume_since_mark` | MODFLOW 6 recharge on the cells under each pond |
-   | Water set in | `drainage_system_water__external_inflow_volume_since_mark` | Received, against what step 2 sent. The half routing step SWMM takes to ramp a change in is water in transit, not a loss (`swmm-notes.md`) |
-   | Evaporation | `subcatchment_water__evaporation_volume_since_mark`, `storage_water__evaporation_volume_since_mark` | Out of the basin, booked |
+   | Outfall water | `outfall_water__since-mark_time_integral_of_volume_flow_rate`, per outfall | The channel the outfall drains to: a SWAT+ point source for day *d* (volume / 86,400 s), or added to a replayed flowpath |
+   | Outfall loads | `outfall_water_<species>__since-mark_time_integral_of_mass_flow_rate` | The same point source's loads, species by species, as masses, never concentrations |
+   | Flooding | `node_water__since-mark_time_integral_of_flooding_volume_flow_rate` | The same channel as overland flow, the same day; or kept in SWMM by running with ALLOW_PONDING YES. Never dropped |
+   | Infiltration | `subcatchment_water__since-mark_time_integral_of_infiltration_volume_flow_rate` | MODFLOW 6 recharge on the cells under each subcatchment, by an area map whose areas equal SWMM's |
+   | Pond seepage | `storage-unit_water__since-mark_time_integral_of_exfiltration_volume_flow_rate` | MODFLOW 6 recharge on the cells under each pond |
+   | Water set in | `drainage-system_water~incoming~external__since-mark_time_integral_of_volume_flow_rate` | Received, against what step 2 sent. The half routing step SWMM takes to ramp a change in is water in transit, not a loss (`swmm-notes.md`) |
+   | Evaporation | `subcatchment_water__since-mark_time_integral_of_evaporation_volume_flow_rate`, `storage-unit_water__since-mark_time_integral_of_evaporation_volume_flow_rate` | Out of the basin, booked |
 
    One account per outfall carries both volume and loads, so "the outfall volume and loads enter the channel" is a
    single exchange in the ledger, sent by SWMM and received by the channel.

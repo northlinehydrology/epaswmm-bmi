@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 from models import write_campus  # noqa: E402
 
-from epaswmm_bmi import SwmmBmi  # noqa: E402
+from epaswmm_bmi import SINCE_MARK, SwmmBmi, windowed  # noqa: E402
 
 # reference palette (dataviz skill): surface, text, recessive chrome, categorical slots 1 and 2
 SURFACE, INK, INK_2, MUTED, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#8a8984", "#e4e3de"
@@ -39,12 +39,12 @@ def stepped(inp):
     """Every routing step: time (h) and each outfall's flow (L/s)."""
     m = SwmmBmi(last_update=False)
     m.initialize(str(inp))
-    t, q = [0.0], [value(m, "outfall_water__outflow_volume_flow_rate") * 1000]
+    t, q = [0.0], [value(m, "outfall_water__volume_flow_rate") * 1000]
     try:
         while m.get_current_time() < m.get_end_time():
             m.update()
             t.append(m.get_current_time() / 3600)
-            q.append(value(m, "outfall_water__outflow_volume_flow_rate") * 1000)
+            q.append(value(m, "outfall_water__volume_flow_rate") * 1000)
         names = m.object_ids(2)
     finally:
         m.finalize()
@@ -60,16 +60,16 @@ def daily(inp):
         while m.get_current_time() < m.get_end_time():
             m.mark()
             m.update_until(m.next_midnight())
-            d = {k: value(m, f"{v}_since_mark") for k, v in {
-                "rain": "land_surface_water__precipitation_volume",
-                "evap": "land_surface_water__evaporation_volume",
-                "infil": "subcatchment_water__infiltration_volume",
-                "dwf": "drainage_system_water__dry_weather_inflow_volume",
-                "gw": "drainage_system_water__groundwater_inflow_volume",
-                "out": "outfall_water__outflow_volume",
-                "flood": "drainage_system_water__flooding_volume",
-                "pond": "storage_water__exfiltration_volume",
-                "tss": "outfall_water_tss__outflow_mass",
+            d = {k: value(m, windowed(v, SINCE_MARK)) for k, v in {
+                "rain": "land_surface_water__time_integral_of_precipitation_leq-volume_flow_rate",
+                "evap": "land_surface_water__time_integral_of_evaporation_volume_flow_rate",
+                "infil": "subcatchment_water__time_integral_of_infiltration_volume_flow_rate",
+                "dwf": "drainage-system_water~incoming~dry-weather__time_integral_of_volume_flow_rate",
+                "gw": "drainage-system_water~incoming~groundwater__time_integral_of_volume_flow_rate",
+                "out": "outfall_water__time_integral_of_volume_flow_rate",
+                "flood": "drainage-system_water__time_integral_of_flooding_volume_flow_rate",
+                "pond": "storage-unit_water__time_integral_of_exfiltration_volume_flow_rate",
+                "tss": "outfall_water_tss__time_integral_of_mass_flow_rate",
             }.items()}
             rows.append({k: float(v.sum()) if k != "out" else v for k, v in d.items()})
         c = m.continuity()

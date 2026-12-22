@@ -33,7 +33,7 @@ def run(tmp_path):
 
 
 # NaN where a subcatchment has no aquifer (the water table), or until set (the head under an aquifer)
-NAN_WITHOUT_AQUIFER = ("subcatchment_aquifer_water_table__elevation",)
+NAN_WITHOUT_AQUIFER = ("subcatchment_aquifer_sat-zone_top__elevation",)
 NAN_UNTIL_SET = ("subcatchment_aquifer_bottom_water__hydraulic_head",)
 
 

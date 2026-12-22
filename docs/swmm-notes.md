@@ -68,7 +68,7 @@ There is none for a pollutant's units or for map coordinates either; the wrapper
 - **An inflow set at a node** ramps in over the next routing step, as a trapezoid from the old rate. A day's volume
   differs from the rate times the day by half a step times the change. The change comes back when the rate changes
   again, so the run's total is exact (`test_inflow_holds_until_set_again`). A ledger books what SWMM took, read back
-  from `drainage_system_water__external_inflow_volume_since_mark`. The half-step difference is water in transit.
+  from `drainage-system_water~incoming~external__since-mark_time_integral_of_volume_flow_rate`. The half-step difference is water in transit.
 
 - **A negative inflow set at a node** is taken from the node whether or not the node holds that water. At a dry node
   the water taken doesn't exist. In the test campus, −0.05 m3/s at the dry junction J3 for the first 4 hours gave the
@@ -78,8 +78,8 @@ There is none for a pollutant's units or for map coordinates either; the wrapper
 ## Withdrawals from a storage unit (Dec 2, 2026)
 
 A negative inflow is taken from a node whether or not the node holds the water (above), so the wrapper refuses one
-on `node_water__external_inflow_volume_flow_rate`. A withdrawal from a storage unit is its own input
-(`storage_water__withdrawal_volume_flow_rate`, with `storage_water__withdrawal_minimum_depth`), taken step by step:
+on `node_water~incoming~external__volume_flow_rate`. A withdrawal from a storage unit is its own input
+(`storage-unit_water__withdrawal_volume_flow_rate`, with `storage-unit_water__withdrawal_threshold_depth`), taken step by step:
 
 - **Held to what the unit has.** While any unit withdraws, the wrapper steps one routing step at a time. Before each
   step it reads the unit's depth and volume. Above the minimum depth the rate is what was asked, held to the volume less
@@ -95,8 +95,8 @@ on `node_water__external_inflow_volume_flow_rate`. A withdrawal from a storage u
   one's times the step, so a rate's first step takes half of it and its last step after it ends the other half. It
   books the water as the system's outflow (massbal.c), though nothing left through an outfall. The wrapper books what
   it set the same way and finds SWMM's outflow larger by exactly that, to 1e-9 m3 over 80 m3. So it takes the
-  withdrawals out of `drainage_system_water__outflow_volume*`, which stays what left through the outfalls, and books
-  them as `storage_water__withdrawal_volume*` and `drainage_system_water__withdrawal_volume*`, and as `withdrawal`
+  withdrawals out of `drainage-system_water~outgoing__time_integral_of_volume_flow_rate`, which stays what left through the outfalls, and books
+  them as `storage-unit_water__time_integral_of_withdrawal_volume_flow_rate` and `drainage-system_water__time_integral_of_withdrawal_volume_flow_rate`, and as `withdrawal`
   among the routing terms of `continuity()`.
 - **The balance.** In the tank, the volume lost was 80.001 m3 against 80.010 taken: SWMM's own routing error,
   1e-4 of the water, the same as any flow out of a unit. With a weir draining the tank too, the routing balance is off
@@ -152,7 +152,7 @@ the run, put on a subcatchment as rain is. Measured on the campus with 3 mm an h
 the runoff clock had run 9 minutes past 04:00, so the first hour put 82.9 of its 97.5 m3 on the land. An outfall
 routed onto LAWN put 678 of 720 m3 on it as runon, and SWMM booked the rest as its own continuity error.
 
-`subcatchment_water__added_volume_flux` (m s-1 over the subcatchment) does it exactly, on the subcatchments named by
+`subcatchment_water~added__volume_flux` (m s-1 over the subcatchment) does it exactly, on the subcatchments named by
 `added_water` (`added.py`):
 
 - **A gage of its own.** SWMM reads a subcatchment's rain from its gage inside `subcatch_getRunoff`, which nothing
@@ -170,9 +170,9 @@ routed onto LAWN put 678 of 720 m3 on it as runon, and SWMM booked the rest as i
   the piece's end, so `runoff_execute` ends its step there (it cuts a step at the run's end) and the runoff clock
   stops with the routing clock. A value set is then the water from that time, with nothing computed past it.
 - **Booking.** Over a piece the water and the gage's rain are constant, so the water is its rate times the
-  subcatchment's area (SWMM's) and the piece: `subcatchment_water__added_volume` and
-  `land_surface_water__added_volume` (with `_since_mark` and `_last_update`). SWMM books it as its rain, so the
-  wrapper takes it out of `subcatchment_water__precipitation_volume` and of the land surface's precipitation (and the
+  subcatchment's area (SWMM's) and the piece: `subcatchment_water~added__time_integral_of_volume_flow_rate` and
+  `land_surface_water~added__time_integral_of_volume_flow_rate` (with its `since-mark_` and `last-update_` windows). SWMM books it as its rain, so the
+  wrapper takes it out of `subcatchment_water__time_integral_of_precipitation_leq-volume_flow_rate` and of the land surface's precipitation (and the
   rate's), which stay the gages' rain alone, and gives it its own term in `continuity()` (`added_water`). SWMM's own
   error percentage counts it as rain, as it should.
 - **Restarts.** The run is deterministic: the same sets at the same times give the same run to the byte, so a
@@ -212,7 +212,7 @@ The objects' volumes add up to the system's terms, with these exceptions. Each i
   inlets, flooded water re-enters the system, so the nodes count flooding the system never loses.
 - **Storage losses.** SWMM computes a storage unit's evaporation and seepage rates, L, once per routing step
   (node.c, `storage_getLosses`), and three things integrate them:
-  - the unit's own statistics (`StorageStats`, what `storage_water__*_volume` reads) add L[k] dt[k], each step's
+  - the unit's own statistics (`StorageStats`, what `storage-unit_water__time_integral_of_*_volume_flow_rate` reads) add L[k] dt[k], each step's
     rate times that step;
   - the unit's volume, under dynamic wave, changes by the mean of the last step's net inflow and this one's, losses
     included (dynwave.c, `dV = 0.5 * (oldNetInflow + newNetInflow) * dt`), so it loses 0.5 (L[k-1] + L[k]) dt[k];

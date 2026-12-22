@@ -83,7 +83,7 @@ def test_table_lists_exactly_the_names(bmi):
     have = {_generic(n, slugs) for n in outs}
     rows = _table()
     # names this platform doesn't offer (README, Variables): the aquifers' and the added water's
-    gated = {n for n in rows if (G.WHY_NOT and "_aquifer" in n) or (A.WHY_NOT and "added_volume" in n)}
+    gated = {n for n in rows if (G.WHY_NOT and "_aquifer" in n) or (A.WHY_NOT and "~added" in n)}
     assert not have - set(rows), f"returned by the BMI, not in docs/standard-names.md: {sorted(have - set(rows))}"
     extra = set(rows) - have - gated
     assert not extra, f"in docs/standard-names.md, not returned by the BMI: {sorted(extra)}"
@@ -108,3 +108,4 @@ def test_status_matches_the_registry():
     n_reg = sum(r["status"] == "registry" for r in rows.values())
     text = DOC.read_text(encoding="utf-8")
     assert f"There are {len(rows)} names: {n_reg} on the registry, {len(rows) - n_reg} new." in text
+

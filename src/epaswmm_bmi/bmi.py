@@ -39,17 +39,26 @@ _GRID_OBJECTS = {
     GRID_SYSTEM: "system",
 }
 
-# Cumulative quantities come as three variables each: since the run's start,
-# since the last mark(), and over the last update() or update_until().
-SINCE_START, SINCE_MARK, LAST_UPDATE = "", "_since_mark", "_last_update"
-SUFFIXES = (SINCE_START, SINCE_MARK, LAST_UPDATE)
+# Cumulative quantities come as three variables each, a time integral of a rate over a window: since the run's
+# start (`time_integral_of_`), since the last mark() (`since-mark_time_integral_of_`), and over the last update() or
+# update_until() (`last-update_time_integral_of_`). The window is a prefix on the quantity part of the name.
+SINCE_START, SINCE_MARK, LAST_UPDATE = "", "since-mark_", "last-update_"
+WINDOWS = (SINCE_START, SINCE_MARK, LAST_UPDATE)
+TOTAL = "__time_integral_of_"
 
-INPUT_INFLOW = "node_water__external_inflow_volume_flow_rate"
-INPUT_RAIN = "rain_gage_water__precipitation_leq-volume_flux"
+
+def windowed(name: str, window: str) -> str:
+    """A since-start total's name with another window: ``windowed(n, SINCE_MARK)``."""
+    if TOTAL not in name:
+        raise ValueError(f"{name!r} isn't a total (a time_integral_of_ name)")
+    return name.replace(TOTAL, f"__{window}time_integral_of_", 1)
+
+INPUT_INFLOW = "node_water~incoming~external__volume_flow_rate"
+INPUT_RAIN = "atmosphere_water__precipitation_leq-volume_flux"
 # a storage unit's withdrawal (docs/swmm-notes.md, Withdrawals from a storage unit): the rate asked (m3 s-1), taken
 # only while the unit is above its minimum depth (m)
-INPUT_WITHDRAWAL = "storage_water__withdrawal_volume_flow_rate"
-INPUT_FLOOR = "storage_water__withdrawal_minimum_depth"
+INPUT_WITHDRAWAL = "storage-unit_water__withdrawal_volume_flow_rate"
+INPUT_FLOOR = "storage-unit_water__withdrawal_threshold_depth"
 # a subcatchment aquifer's deep percolation (docs/swmm-notes.md, Aquifers): flux + leakance x (water table - head),
 # m s-1, positive down; SWMM computes and books it at each runoff step
 INPUT_DEEP_FLUX = "subcatchment_aquifer_water__deep_percolation_volume_flux"
@@ -59,7 +68,7 @@ INPUT_BOTTOM_HEAD = "subcatchment_aquifer_bottom_water__hydraulic_head"
 UPWARD_STOP_M = 0.15
 # water added on a subcatchment as rain is (docs/swmm-notes.md, Water added on a subcatchment): m s-1 over the
 # subcatchment, from the time it is set; only on the subcatchments opened for it (added_water)
-INPUT_ADDED = "subcatchment_water__added_volume_flux"
+INPUT_ADDED = "subcatchment_water~added__volume_flux"
 _INPUTS = (INPUT_INFLOW, INPUT_RAIN, INPUT_ADDED, INPUT_WITHDRAWAL, INPUT_FLOOR, INPUT_DEEP_FLUX, INPUT_LEAKANCE,
            INPUT_BOTTOM_HEAD)
 _DEEP_INPUTS = (INPUT_DEEP_FLUX, INPUT_LEAKANCE, INPUT_BOTTOM_HEAD)
@@ -87,7 +96,7 @@ class _Var:
     units: str
     read: Callable[[], np.ndarray] | None = None   # rates and states
     cumulative: str | None = None                  # key into the snapshot
-    suffix: str = ""
+    window: str = SINCE_START
 
 
 def _slug(name: str) -> str:
@@ -102,8 +111,8 @@ class SwmmBmi(Bmi):
         inp = "campus.inp"
         run_dir = "runs/a"        # optional: where the .rpt and .out files go
         report = true             # optional: write SWMM's report at finalize
-        last_update = true        # optional: false drops the *_last_update volumes
-        added_water = ["LAWN"]    # optional: subcatchments that take subcatchment_water__added_volume_flux
+        last_update = true        # optional: false drops the last-update_ totals
+        added_water = ["LAWN"]    # optional: subcatchments that take subcatchment_water~added__volume_flux
                                   # (true: every subcatchment)
 
     Time is in seconds since the model's START_DATE and START_TIME. ``update``
@@ -112,11 +121,11 @@ class SwmmBmi(Bmi):
     Every value is in SI: m, m2, m3, m3 s-1, m s-1, kg, kg m-3, kg s-1.
 
     ``last_update=False`` (or ``last_update = false`` in the TOML) drops the
-    ``*_last_update`` volumes, so ``update()`` no longer reads SWMM's totals
+    ``last-update_time_integral_of_`` totals, so ``update()`` no longer reads SWMM's totals
     before every step. Stepping by ``update()`` is then as fast as SWMM alone.
 
     ``added_water`` (a list of subcatchment names, or True for all) opens those
-    subcatchments for ``subcatchment_water__added_volume_flux``: water put on
+    subcatchments for ``subcatchment_water~added__volume_flux``: water put on
     them as rain is, from the time it is set. SWMM then runs on a copy of the
     .inp with a gage of its own for each, and its runoff clock stops wherever
     the wrapper's does (docs/swmm-notes.md, Water added on a subcatchment).
@@ -440,10 +449,10 @@ class SwmmBmi(Bmi):
         if self._storages and _inp.variable_step(self._sections):
             warnings.warn(
                 f"{self.inp_path.name} routes with a variable step, so its storage units' own evaporation and "
-                "seepage (storage_water__evaporation_volume, storage_water__exfiltration_volume) aren't what left "
+                "seepage (storage-unit_water__time_integral_of_evaporation_volume_flow_rate, storage-unit_water__time_integral_of_exfiltration_volume_flow_rate) aren't what left "
                 "them: SWMM sums each step's loss rate times that step, while a unit's volume loses the mean of the "
-                "last step's rate and this one's. The system's terms (drainage_system_water__evaporation_volume, "
-                "drainage_system_water__exfiltration_volume) are what left. Use a fixed routing step where a unit's "
+                "last step's rate and this one's. The system's terms (drainage-system_water__time_integral_of_evaporation_volume_flow_rate, "
+                "drainage-system_water__time_integral_of_exfiltration_volume_flow_rate) are what left. Use a fixed routing step where a unit's "
                 "own losses matter (docs/swmm-notes.md, Storage losses)",
                 stacklevel=4,
             )
@@ -523,7 +532,7 @@ class SwmmBmi(Bmi):
         v["subcatchment_water__runoff_volume_flow_rate"] = _Var(GRID_SUBCATCH, "m3 s-1", sub(R.RUNOFF, u.flow))
 
         if self._gw is not None:
-            v["subcatchment_aquifer_water_table__elevation"] = _Var(GRID_SUBCATCH, "m", self._water_table)
+            v["subcatchment_aquifer_sat-zone_top__elevation"] = _Var(GRID_SUBCATCH, "m", self._water_table)
             v["subcatchment_aquifer_water__volume"] = _Var(GRID_SUBCATCH, "m3", self._aquifer_volume)
             v[INPUT_DEEP_FLUX] = _Var(GRID_SUBCATCH, "m s-1", lambda: self._deep[INPUT_DEEP_FLUX].copy())
             v[INPUT_LEAKANCE] = _Var(GRID_SUBCATCH, "s-1", lambda: self._deep[INPUT_LEAKANCE].copy())
@@ -533,13 +542,13 @@ class SwmmBmi(Bmi):
         v["node_water__depth"] = _Var(GRID_NODE, "m", node(N.DEPTH, u.length))
         v["node_water__hydraulic_head"] = _Var(GRID_NODE, "m", node(N.HEAD, u.length))
         v["node_water__volume"] = _Var(GRID_NODE, "m3", node(N.VOLUME, u.volume))
-        v["node_water__total_inflow_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.TOTAL_INFLOW, u.flow))
-        v["node_water__lateral_inflow_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.LATERAL_INFLOW, u.flow))
-        v["node_water__outflow_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.TOTAL_OUTFLOW, u.flow))
+        v["node_water~incoming__volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.TOTAL_INFLOW, u.flow))
+        v["node_water~incoming~lateral__volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.LATERAL_INFLOW, u.flow))
+        v["node_water~outgoing__volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.TOTAL_OUTFLOW, u.flow))
         v["node_water__flooding_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.FLOOD, u.flow))
         v[INPUT_INFLOW] = _Var(GRID_NODE, "m3 s-1", lambda: self._inflow.copy())
 
-        v["outfall_water__outflow_volume_flow_rate"] = _Var(
+        v["outfall_water__volume_flow_rate"] = _Var(
             GRID_OUTFALL, "m3 s-1", node(N.TOTAL_INFLOW, u.flow, self._outfalls)
         )
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
@@ -550,8 +559,8 @@ class SwmmBmi(Bmi):
                 GRID_OUTFALL, CONC_SI_UNITS[cu].replace(" m-3", " s-1"), self._outfall_load_rate(p)
             )
 
-        v["storage_water__volume"] = _Var(GRID_STORAGE, "m3", node(N.VOLUME, u.volume, self._storages))
-        v["storage_water__depth"] = _Var(GRID_STORAGE, "m", node(N.DEPTH, u.length, self._storages))
+        v["storage-unit_water__volume"] = _Var(GRID_STORAGE, "m3", node(N.VOLUME, u.volume, self._storages))
+        v["storage-unit_water__depth"] = _Var(GRID_STORAGE, "m", node(N.DEPTH, u.length, self._storages))
         v[INPUT_WITHDRAWAL] = _Var(GRID_STORAGE, "m3 s-1", lambda: self._wd_asked.copy())
         v[INPUT_FLOOR] = _Var(GRID_STORAGE, "m", lambda: self._wd_floor.copy())
 
@@ -567,56 +576,58 @@ class SwmmBmi(Bmi):
         v["link_water__depth"] = _Var(GRID_LINK, "m", link(L.DEPTH, u.length))
         v["link_water__volume"] = _Var(GRID_LINK, "m3", link(L.VOLUME, u.volume))
 
-        v["drainage_system_water__stored_volume"] = _Var(GRID_SYSTEM, "m3", lambda: np.array([self._routing_storage()]))
-        v["land_surface_water__stored_volume"] = _Var(GRID_SYSTEM, "m3", lambda: np.array([self._surface_storage()[0]]))
-        v["land_surface_snow__stored_water_volume"] = _Var(
+        v["drainage-system_water__volume"] = _Var(GRID_SYSTEM, "m3", lambda: np.array([self._routing_storage()]))
+        v["land_surface_water__volume"] = _Var(GRID_SYSTEM, "m3", lambda: np.array([self._surface_storage()[0]]))
+        v["land_surface_snowpack__liquid-equivalent_volume"] = _Var(
             GRID_SYSTEM, "m3", lambda: np.array([self._surface_storage()[1]])
         )
 
-        # cumulative quantities: (snapshot key, grid, base name, units)
+        # cumulative quantities: (snapshot key, grid, the since-start total's name, units)
         cum = [
-            ("sub.precip", GRID_SUBCATCH, "subcatchment_water__precipitation_volume", "m3"),
-            ("sub.runon", GRID_SUBCATCH, "subcatchment_water__runon_volume", "m3"),
-            ("sub.evap", GRID_SUBCATCH, "subcatchment_water__evaporation_volume", "m3"),
-            ("sub.infil", GRID_SUBCATCH, "subcatchment_water__infiltration_volume", "m3"),
-            ("sub.runoff", GRID_SUBCATCH, "subcatchment_water__runoff_volume", "m3"),
-            ("node.total", GRID_NODE, "node_water__total_inflow_volume", "m3"),
-            ("out.volume", GRID_OUTFALL, "outfall_water__outflow_volume", "m3"),
-            ("stor.withdrawn", GRID_STORAGE, "storage_water__withdrawal_volume", "m3"),
-            ("sys.withdrawn", GRID_SYSTEM, "drainage_system_water__withdrawal_volume", "m3"),
+            ("sub.precip", GRID_SUBCATCH, "subcatchment_water__time_integral_of_precipitation_leq-volume_flow_rate", "m3"),
+            ("sub.runon", GRID_SUBCATCH, "subcatchment_water__time_integral_of_runon_volume_flow_rate", "m3"),
+            ("sub.evap", GRID_SUBCATCH, "subcatchment_water__time_integral_of_evaporation_volume_flow_rate", "m3"),
+            ("sub.infil", GRID_SUBCATCH, "subcatchment_water__time_integral_of_infiltration_volume_flow_rate", "m3"),
+            ("sub.runoff", GRID_SUBCATCH, "subcatchment_water__time_integral_of_runoff_volume_flow_rate", "m3"),
+            ("node.total", GRID_NODE, "node_water~incoming__time_integral_of_volume_flow_rate", "m3"),
+            ("out.volume", GRID_OUTFALL, "outfall_water__time_integral_of_volume_flow_rate", "m3"),
+            ("stor.withdrawn", GRID_STORAGE, "storage-unit_water__time_integral_of_withdrawal_volume_flow_rate", "m3"),
+            ("sys.withdrawn", GRID_SYSTEM, "drainage-system_water__time_integral_of_withdrawal_volume_flow_rate", "m3"),
         ]
         if self._add is not None:
             cum += [
-                ("sub.added", GRID_SUBCATCH, "subcatchment_water__added_volume", "m3"),
-                ("surf.added", GRID_SYSTEM, "land_surface_water__added_volume", "m3"),
+                ("sub.added", GRID_SUBCATCH, "subcatchment_water~added__time_integral_of_volume_flow_rate", "m3"),
+                ("surf.added", GRID_SYSTEM, "land_surface_water~added__time_integral_of_volume_flow_rate", "m3"),
             ]
         if self._gw is not None:
             cum += [
-                ("sub.gw.deep", GRID_SUBCATCH, "subcatchment_aquifer_water__deep_percolation_volume", "m3"),
-                ("sub.gw.lat", GRID_SUBCATCH, "subcatchment_aquifer_water__lateral_outflow_volume", "m3"),
+                ("sub.gw.deep", GRID_SUBCATCH, "subcatchment_aquifer_water__time_integral_of_deep_percolation_volume_flow_rate", "m3"),
+                ("sub.gw.lat", GRID_SUBCATCH, "subcatchment_aquifer_water~outgoing~lateral__time_integral_of_volume_flow_rate", "m3"),
             ]
         if self._has_node_stats:
             cum += [
-                ("node.lateral", GRID_NODE, "node_water__lateral_inflow_volume", "m3"),
-                ("node.flood", GRID_NODE, "node_water__flooding_volume", "m3"),
-                ("stor.evap", GRID_STORAGE, "storage_water__evaporation_volume", "m3"),
-                ("stor.exfil", GRID_STORAGE, "storage_water__exfiltration_volume", "m3"),
+                ("node.lateral", GRID_NODE, "node_water~incoming~lateral__time_integral_of_volume_flow_rate", "m3"),
+                ("node.flood", GRID_NODE, "node_water__time_integral_of_flooding_volume_flow_rate", "m3"),
+                ("stor.evap", GRID_STORAGE, "storage-unit_water__time_integral_of_evaporation_volume_flow_rate", "m3"),
+                ("stor.exfil", GRID_STORAGE, "storage-unit_water__time_integral_of_exfiltration_volume_flow_rate", "m3"),
             ]
-        for key, name in _ROUTING_TERMS:
-            cum.append((f"sys.{key}", GRID_SYSTEM, f"drainage_system_water__{name}_volume", "m3"))
-        for key, name in _RUNOFF_TERMS:
-            cum.append((f"surf.{key}", GRID_SYSTEM, f"land_surface_water__{name}_volume", "m3"))
+        for key, _, name in _ROUTING_TERMS:
+            cum.append((f"sys.{key}", GRID_SYSTEM, name, "m3"))
+        for key, _, name in _RUNOFF_TERMS:
+            cum.append((f"surf.{key}", GRID_SYSTEM, name, "m3"))
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
-            cum.append((f"sub.load.{p}", GRID_SUBCATCH, f"subcatchment_water_{slug}__washoff_mass", LOAD_SI_UNITS[cu]))
+            cum.append((f"sub.load.{p}", GRID_SUBCATCH, f"subcatchment_water_{slug}__time_integral_of_washoff_mass_flow_rate",
+                        LOAD_SI_UNITS[cu]))
         for p, (slug, cu) in enumerate(zip(self._pslug, self._conc_units)):
             if not self._has_node_stats:
                 break
-            cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__outflow_mass", LOAD_SI_UNITS[cu]))
-        for key, grid, base, units in cum:
-            for sfx in SUFFIXES:
-                if sfx == LAST_UPDATE and not self._track_last_update:
+            cum.append((f"out.load.{p}", GRID_OUTFALL, f"outfall_water_{slug}__time_integral_of_mass_flow_rate",
+                        LOAD_SI_UNITS[cu]))
+        for key, grid, total, units in cum:
+            for w in WINDOWS:
+                if w == LAST_UPDATE and not self._track_last_update:
                     continue
-                v[base + sfx] = _Var(grid, units, cumulative=key, suffix=sfx)
+                v[windowed(total, w)] = _Var(grid, units, cumulative=key, window=w)
 
         # a variable on a grid with no objects (no subcatchments, no storage units, no gages) isn't offered:
         # BMI has no zero-length variables
@@ -700,7 +711,7 @@ class SwmmBmi(Bmi):
             snap["stor.evap"] = np.array([u.volume(s.evapLosses) for s in ss])
             snap["stor.exfil"] = np.array([u.volume(s.exfilLosses) for s in ss])
         rt = S.system_get_routing_totals()
-        for key, _ in _ROUTING_TERMS:
+        for key, *_ in _ROUTING_TERMS:
             snap[f"sys.{key}"] = np.array([u.volume(getattr(rt, key))])
         # SWMM books a negative lateral flow as the system's outflow (massbal.c); the withdrawals are taken out of it
         # and booked as their own term, so the outflow is what left through the outfalls
@@ -715,7 +726,7 @@ class SwmmBmi(Bmi):
             # with no subcatchments SWMM's runoff depths are 0/0; there is no land surface
             return np.array([u.depth_over_area(getattr(ro, key), a) if a > 0.0 else 0.0])
 
-        for key, _ in _RUNOFF_TERMS:
+        for key, *_ in _RUNOFF_TERMS:
             snap[f"surf.{key}"] = surf(key)
         if self._add is not None:
             snap["surf.added"] = np.array([self._added_vol.sum()])
@@ -739,7 +750,7 @@ class SwmmBmi(Bmi):
         return self._cache
 
     def mark(self) -> None:
-        """Start the ``*_since_mark`` volumes and masses from now (a ledger day's start)."""
+        """Start the ``since-mark_time_integral_of_`` totals from now (a ledger day's start)."""
         self._check_open()
         self._mark_snap = self._now()
 
@@ -760,7 +771,7 @@ class SwmmBmi(Bmi):
         def g(k):
             return float(n[k][0] - s0[k][0])
 
-        surf = {name: g(f"surf.{key}") for key, name in _RUNOFF_TERMS}
+        surf = {name: g(f"surf.{key}") for key, name, _ in _RUNOFF_TERMS}
         surf["initial_stored"] = float(n["surf.initStorage"][0])
         surf["final_stored"] = float(n["surf.finalStorage"][0])
         surf["initial_snow"] = float(n["surf.initSnowCover"][0])
@@ -773,7 +784,7 @@ class SwmmBmi(Bmi):
             - surf["snow_removal"] - surf["final_stored"] - surf["final_snow"]
         )
         surf["swmm_error_pct"] = float(n["surf.pctError"][0])
-        rout = {name: g(f"sys.{key}") for key, name in _ROUTING_TERMS}
+        rout = {name: g(f"sys.{key}") for key, name, _ in _ROUTING_TERMS}
         rout["initial_stored"] = float(n["sys.initStorage"][0])
         rout["final_stored"] = float(n["sys.storage"][0])
         # what the storage units' withdrawals took, out of SWMM's outflow (where it books them) and booked apart
@@ -1046,7 +1057,7 @@ class SwmmBmi(Bmi):
         if var.read is not None:
             return np.asarray(var.read(), dtype=np.float64)
         now = self._now()[var.cumulative]
-        base = {SINCE_START: self._start_snap, SINCE_MARK: self._mark_snap, LAST_UPDATE: self._before}[var.suffix]
+        base = {SINCE_START: self._start_snap, SINCE_MARK: self._mark_snap, LAST_UPDATE: self._before}[var.window]
         return now - base[var.cumulative]
 
     def get_value(self, name: str, dest: np.ndarray) -> np.ndarray:
@@ -1080,26 +1091,26 @@ class SwmmBmi(Bmi):
     def set_value_at_indices(self, name: str, inds: np.ndarray, src: np.ndarray) -> None:
         """Set an input; it holds from the next step until set again.
 
-        ``node_water__external_inflow_volume_flow_rate`` (m3 s-1, not negative)
+        ``node_water~incoming~external__volume_flow_rate`` (m3 s-1, not negative)
         is added to any inflow the .inp gives the node. Read back what entered with
-        ``drainage_system_water__external_inflow_volume*`` or the node's
-        ``node_water__lateral_inflow_volume*``.
-        ``rain_gage_water__precipitation_leq-volume_flux`` (m s-1) replaces the
+        ``drainage-system_water~incoming~external__time_integral_of_volume_flow_rate`` or the node's
+        ``node_water~incoming~lateral__time_integral_of_volume_flow_rate``.
+        ``atmosphere_water__precipitation_leq-volume_flux`` (m s-1) replaces the
         gage's own rain from then on, for the rest of the run.
-        ``subcatchment_water__added_volume_flux`` (m s-1 over the subcatchment, on
+        ``subcatchment_water~added__volume_flux`` (m s-1 over the subcatchment, on
         the subcatchments opened by ``added_water``) is added to the rain its gage
         gives it, from the time it is set until set again; read back what it put
-        on with ``subcatchment_water__added_volume*`` (docs/swmm-notes.md).
+        on with ``subcatchment_water~added__time_integral_of_volume_flow_rate`` (docs/swmm-notes.md).
         ``subcatchment_aquifer_water__deep_percolation_volume_flux`` (m s-1, positive down),
         ``subcatchment_aquifer_bottom__leakance`` (s-1) and
         ``subcatchment_aquifer_bottom_water__hydraulic_head`` (m) replace a subcatchment aquifer's deep percolation,
         from then on, with flux + leakance x (water table - head), which SWMM computes and books at each runoff
-        step; read back what it booked with ``subcatchment_aquifer_water__deep_percolation_volume*``
+        step; read back what it booked with ``subcatchment_aquifer_water__time_integral_of_deep_percolation_volume_flow_rate``
         (docs/swmm-notes.md, Aquifers).
-        ``storage_water__withdrawal_volume_flow_rate`` (m3 s-1) is taken from a
-        storage unit while it is above ``storage_water__withdrawal_minimum_depth``
+        ``storage-unit_water__withdrawal_volume_flow_rate`` (m3 s-1) is taken from a
+        storage unit while it is above ``storage-unit_water__withdrawal_threshold_depth``
         (m), stepped a routing step at a time; read back what it took with
-        ``storage_water__withdrawal_volume*`` (docs/swmm-notes.md).
+        ``storage-unit_water__time_integral_of_withdrawal_volume_flow_rate`` (docs/swmm-notes.md).
         """
         self._check_open()
         if name not in self.get_input_var_names():
@@ -1242,17 +1253,18 @@ def _fill(name: str, dest: np.ndarray, values: np.ndarray) -> np.ndarray:
     return dest
 
 
-# SWMM's routing totals (attribute, variable name)
+# SWMM's routing totals (attribute, continuity term, variable name)
+_DS = "drainage-system_water"
 _ROUTING_TERMS = (
-    ("dwInflow", "dry_weather_inflow"),
-    ("wwInflow", "wet_weather_inflow"),
-    ("gwInflow", "groundwater_inflow"),
-    ("iiInflow", "rdii_inflow"),
-    ("exInflow", "external_inflow"),
-    ("flooding", "flooding"),
-    ("outflow", "outflow"),
-    ("evapLoss", "evaporation"),
-    ("seepLoss", "exfiltration"),
+    ("dwInflow", "dry_weather_inflow", f"{_DS}~incoming~dry-weather__time_integral_of_volume_flow_rate"),
+    ("wwInflow", "wet_weather_inflow", f"{_DS}~incoming~wet-weather__time_integral_of_volume_flow_rate"),
+    ("gwInflow", "groundwater_inflow", f"{_DS}~incoming~groundwater__time_integral_of_volume_flow_rate"),
+    ("iiInflow", "rdii_inflow", f"{_DS}~incoming~rdii__time_integral_of_volume_flow_rate"),
+    ("exInflow", "external_inflow", f"{_DS}~incoming~external__time_integral_of_volume_flow_rate"),
+    ("flooding", "flooding", f"{_DS}__time_integral_of_flooding_volume_flow_rate"),
+    ("outflow", "outflow", f"{_DS}~outgoing__time_integral_of_volume_flow_rate"),
+    ("evapLoss", "evaporation", f"{_DS}__time_integral_of_evaporation_volume_flow_rate"),
+    ("seepLoss", "exfiltration", f"{_DS}__time_integral_of_exfiltration_volume_flow_rate"),
 )
 # SWMM's groundwater totals (attribute, continuity term)
 _GW_TERMS = (
@@ -1270,13 +1282,14 @@ def _num(x: float) -> str:
     return f"(0 - {t})" if x < 0 else t
 
 
-# SWMM's runoff totals (attribute, variable name)
+# SWMM's runoff totals (attribute, continuity term, variable name)
+_LS = "land_surface_water__time_integral_of_"
 _RUNOFF_TERMS = (
-    ("rainfall", "precipitation"),
-    ("runon", "runon"),
-    ("evap", "evaporation"),
-    ("infil", "infiltration"),
-    ("runoff", "runoff"),
-    ("drains", "lid_drain"),
-    ("snowRemoved", "snow_removal"),
+    ("rainfall", "precipitation", f"{_LS}precipitation_leq-volume_flow_rate"),
+    ("runon", "runon", f"{_LS}runon_volume_flow_rate"),
+    ("evap", "evaporation", f"{_LS}evaporation_volume_flow_rate"),
+    ("infil", "infiltration", f"{_LS}infiltration_volume_flow_rate"),
+    ("runoff", "runoff", f"{_LS}runoff_volume_flow_rate"),
+    ("drains", "lid_drain", f"{_LS}lid-drain_volume_flow_rate"),
+    ("snowRemoved", "snow_removal", f"{_LS}snow-removal_volume_flow_rate"),
 )

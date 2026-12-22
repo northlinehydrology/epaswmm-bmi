@@ -83,7 +83,7 @@ def _run(path: Path):
         m.initialize(str(path))
     out = {"sums": {}, "totals": {}}
     try:
-        since = [n for n in m.get_output_var_names() if n.endswith("_since_mark")]
+        since = [n for n in m.get_output_var_names() if "__since-mark_" in n]
         sums = {n: 0.0 for n in since}
         days = 0
         while m.get_current_time() < m.get_end_time():
@@ -94,9 +94,9 @@ def _run(path: Path):
                 sums[n] = sums[n] + _value(m, n)
         out["days"] = days
         out["sums"] = sums
-        out["totals"] = {n: _value(m, n.removesuffix("_since_mark")) for n in since}
+        out["totals"] = {n: _value(m, n.replace("__since-mark_", "__")) for n in since}
         out["values"] = {n: _value(m, n) for n in m.get_output_var_names()
-                         if not n.endswith(("_since_mark", "_last_update"))}
+                         if "__since-mark_" not in n and "__last-update_" not in n}
         out["finite"] = {n: finite(m, n, v) for n, v in out["values"].items()}
         out["continuity"] = m.continuity()
         out["area_ft2"] = m._total_area_ft2
@@ -173,20 +173,20 @@ def test_objects_add_up_to_the_system(model_path):
     s, r = out["continuity"]["land_surface"], out["continuity"]["drainage_system"]
     # a grid with no objects has no variables: its sum is zero
     v = _Zeros(out["values"])
-    assert v["subcatchment_water__precipitation_volume"].sum() == pytest.approx(s["precipitation"], rel=1e-9, abs=1e-6)
+    assert v["subcatchment_water__time_integral_of_precipitation_leq-volume_flow_rate"].sum() == pytest.approx(s["precipitation"], rel=1e-9, abs=1e-6)
     # a subcatchment's runoff includes its LIDs' underdrain flow, wherever the drain goes; the system's
     # runoff total books that water apart, as LID drainage (docs/swmm-notes.md)
-    assert v["subcatchment_water__runoff_volume"].sum() == pytest.approx(s["runoff"] + s["lid_drain"],
+    assert v["subcatchment_water__time_integral_of_runoff_volume_flow_rate"].sum() == pytest.approx(s["runoff"] + s["lid_drain"],
                                                                           rel=1e-9, abs=1e-6)
     # SWMM's system outflow is what leaves at outfalls and at nodes with nowhere to send it
-    assert v["outfall_water__outflow_volume"].sum() <= r["outflow"] * (1 + 1e-9) + 1e-6
+    assert v["outfall_water__time_integral_of_volume_flow_rate"].sum() <= r["outflow"] * (1 + 1e-9) + 1e-6
     if out["has_node_stats"] and not out["inlets"]:
         # nodes' flooding is summed at each step's end, the system's as a trapezoid: they agree closely, not
         # exactly. With street inlets, flooded water re-enters and only the nodes count it (docs/swmm-notes.md)
-        assert v["node_water__flooding_volume"].sum() == pytest.approx(r["flooding"], rel=1e-5, abs=1e-6)
+        assert v["node_water__time_integral_of_flooding_volume_flow_rate"].sum() == pytest.approx(r["flooding"], rel=1e-5, abs=1e-6)
         # storage units' losses are summed at each step's end too (stats.c), the system's as a trapezoid
-        assert v["storage_water__evaporation_volume"].sum() == pytest.approx(r["evaporation"], rel=1e-4, abs=1e-6)
-        assert v["storage_water__exfiltration_volume"].sum() == pytest.approx(r["exfiltration"], rel=1e-4, abs=1e-6)
+        assert v["storage-unit_water__time_integral_of_evaporation_volume_flow_rate"].sum() == pytest.approx(r["evaporation"], rel=1e-4, abs=1e-6)
+        assert v["storage-unit_water__time_integral_of_exfiltration_volume_flow_rate"].sum() == pytest.approx(r["exfiltration"], rel=1e-4, abs=1e-6)
 
 
 def test_loads_against_outfall_table(model_path):
@@ -199,7 +199,7 @@ def test_loads_against_outfall_table(model_path):
     for k, name in enumerate(out["outfalls"]):
         row = re.search(rf"^\s+{re.escape(name)}\s+(\d.*)$", block, re.M).group(1).split()
         for p, pol in enumerate(out["pollutants"]):
-            got = out["values"][f"outfall_water_{_slug(pol)}__outflow_mass"][k]
+            got = out["values"][f"outfall_water_{_slug(pol)}__time_integral_of_mass_flow_rate"][k]
             _check_printed(got, float(row[4 + p]), out["conc_units"][p], to_kg, (name, pol))
 
 
@@ -217,7 +217,7 @@ def test_washoff_against_report(model_path):
     for k, name in enumerate(out["subcatchments"]):
         row = re.search(rf"^\s+{re.escape(name)}\s+(-?\d.*)$", block, re.M).group(1).split()
         for p, pol in enumerate(out["pollutants"]):
-            got = out["values"][f"subcatchment_water_{_slug(pol)}__washoff_mass"][k]
+            got = out["values"][f"subcatchment_water_{_slug(pol)}__time_integral_of_washoff_mass_flow_rate"][k]
             _check_printed(got, float(row[p]), out["conc_units"][p], to_kg, (name, pol))
 
 
@@ -249,10 +249,10 @@ def test_model_without_links_says_so(tmp_path):
         m.initialize(str(tmp_path / "x.inp"))
     try:
         names = m.get_output_var_names()
-        assert "node_water__flooding_volume" not in names
-        assert "outfall_water__outflow_volume" in names
+        assert "node_water__time_integral_of_flooding_volume_flow_rate" not in names
+        assert "outfall_water__time_integral_of_volume_flow_rate" in names
         m.update_until(m.get_end_time())
-        assert _value(m, "outfall_water__outflow_volume")[0] > 0
+        assert _value(m, "outfall_water__time_integral_of_volume_flow_rate")[0] > 0
     finally:
         m.finalize()
 
@@ -264,10 +264,10 @@ def test_no_variables_on_empty_grids(tmp_path):
     m.initialize(str(tmp_path / "x.inp"))
     try:
         names = m.get_output_var_names()
-        assert not [n for n in names if n.startswith(("subcatchment", "storage_water")) and
+        assert not [n for n in names if n.startswith(("subcatchment", "storage-unit_water")) and
                     m.get_grid_size(m.get_var_grid(n)) == 0]
         assert all(m.get_grid_size(m.get_var_grid(n)) > 0 for n in names)
         assert set(m.get_input_var_names()) <= set(names)
-        assert ("subcatchment_water__runoff_volume" in names) == (m.get_grid_size(0) > 0)
+        assert ("subcatchment_water__time_integral_of_runoff_volume_flow_rate" in names) == (m.get_grid_size(0) > 0)
     finally:
         m.finalize()

@@ -81,7 +81,7 @@ uv run --group examples python examples/tour.py     # the figure and the table
 ```mermaid
 flowchart LR
   subgraph PY["Your Python code"]
-    D["driver: mark(), update_until(midnight),<br/>get_value(..._since_mark), set_value()"]
+    D["driver: mark(), update_until(midnight),<br/>get_value(...__since-mark_time_integral_of_...), set_value()"]
     B["SwmmBmi<br/>(BMI 2.0, bmipy)"]
     D --> B
   end
@@ -147,11 +147,11 @@ m = SwmmBmi()
 m.initialize("campus.inp")
 print(m.get_time_units())                  # s since 2026-06-01 00:00:00
 
-out = np.empty(m.get_grid_size(m.get_var_grid("outfall_water__outflow_volume")))
+out = np.empty(m.get_grid_size(m.get_var_grid("outfall_water__time_integral_of_volume_flow_rate")))
 while m.get_current_time() < m.get_end_time():
     m.mark()                               # the day starts here
     m.update_until(m.next_midnight())      # SWMM's own steps, the last cut at midnight
-    m.get_value("outfall_water__outflow_volume_since_mark", out)   # m3 per outfall, this day
+    m.get_value("outfall_water__since-mark_time_integral_of_volume_flow_rate", out)   # m3 per outfall, this day
 m.finalize()                               # SWMM writes its report
 ```
 
@@ -161,7 +161,7 @@ Or a TOML file, to put the report and output files elsewhere:
 inp = "campus.inp"
 run_dir = "runs/a"      # campus.rpt and campus.out go here
 report = true           # SWMM's report at finalize (the default)
-last_update = true      # false drops the *_last_update volumes (see Performance)
+last_update = true      # false drops the last-update_ totals (see Performance)
 ```
 
 `examples/daily.py` runs the test campus a day at a time and prints each day's water:
@@ -179,10 +179,10 @@ j = m.get_object_index(INPUT_INFLOW, "J3")
 m.set_value_at_indices(INPUT_INFLOW, np.array([j]), np.array([day_volume / 86400.0]))   # m3/s
 m.mark(); m.update_until(m.next_midnight())
 took = np.empty(1)
-m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)          # what SWMM took
+m.get_value("drainage-system_water~incoming~external__since-mark_time_integral_of_volume_flow_rate", took)          # what SWMM took
 ```
 
-**Inflow at a node** (`node_water__external_inflow_volume_flow_rate`, m3/s):
+**Inflow at a node** (`node_water~incoming~external__volume_flow_rate`, m3/s):
 
 - It is added to any inflow the `.inp` gives the node, and holds until set again.
 - It can't be negative. SWMM takes a negative inflow from the node whether or not the node holds that water, so at
@@ -191,27 +191,27 @@ m.get_value("drainage_system_water__external_inflow_volume_since_mark", took)   
   step times the change. The difference comes back when the rate changes again.
 - Book what SWMM took, not what was set.
 
-**A withdrawal from a storage unit** (`storage_water__withdrawal_volume_flow_rate`, m3/s, and
-`storage_water__withdrawal_minimum_depth`, m; docs/swmm-notes.md, Withdrawals from a storage unit):
+**A withdrawal from a storage unit** (`storage-unit_water__withdrawal_volume_flow_rate`, m3/s, and
+`storage-unit_water__withdrawal_threshold_depth`, m; docs/swmm-notes.md, Withdrawals from a storage unit):
 
 - The rate asked is taken while the unit's depth is above its minimum, never more than it holds (less the half step
   SWMM's change of rate still has to come), and
   holds until set again. A unit at its minimum gives nothing, so no water is made.
 - While any unit is withdrawing, the model steps one routing step at a time (a fixed step of whole seconds), each
   step's rate set as a negative lateral flow.
-- What was taken is `storage_water__withdrawal_volume` (and `drainage_system_water__withdrawal_volume`), booked as SWMM
+- What was taken is `storage-unit_water__time_integral_of_withdrawal_volume_flow_rate` (and `drainage-system_water__time_integral_of_withdrawal_volume_flow_rate`), booked as SWMM
   moves the water: the mean of the last step's rate and this one's, times the step. SWMM books it as the system's
   outflow; the wrapper takes it out of the outflow (which stays what left through the outfalls) and books it as its
   own term in `continuity()`.
 - A unit can't have an inflow and a withdrawal set at once: SWMM books a node's lateral flow net.
 
-**Rain at a gage** (`rain_gage_water__precipitation_leq-volume_flux`, m/s):
+**Rain at a gage** (`atmosphere_water__precipitation_leq-volume_flux`, m/s):
 
 - It replaces the gage's own series from then on, and holds until set again.
 - Two gages that name the same `TIMESERIES` are one gage to SWMM: rain set on the first also falls on the second,
   until the second is set itself. The wrapper warns at `initialize`, naming them. Give each gage its own series.
 
-**Water added on a subcatchment** (`subcatchment_water__added_volume_flux`, m/s over the subcatchment;
+**Water added on a subcatchment** (`subcatchment_water~added__volume_flux`, m/s over the subcatchment;
 docs/swmm-notes.md, Water added on a subcatchment):
 
 ```python
@@ -223,7 +223,7 @@ m.update_until(8 * 3600)
 
 - It is added to the rain the subcatchment's gage gives it, on its parts and LIDs as rain is, from the time it is
   set until set again.
-- It is booked apart: `subcatchment_water__added_volume*`, `land_surface_water__added_volume*` and `added_water` in
+- It is booked apart: `subcatchment_water~added__time_integral_of_volume_flow_rate`, `land_surface_water~added__time_integral_of_volume_flow_rate` and `added_water` in
   `continuity()`; the precipitation stays the gages' rain.
 - Only on the subcatchments named in `added_water`. SWMM then runs on a copy of the `.inp` with a gage of its own
   for each, and its runoff clock stops wherever the wrapper steps to (a runoff step crossing it is cut), which makes
@@ -239,9 +239,11 @@ water into all six, to 1e-12.
 
 ## Variables
 
-Names follow the CSDMS Standard Names rules (object, `__`, quantity). The CSDMS registry was last changed in 2016,
-so all of them are new names, built by the rules. [docs/standard-names.md](docs/standard-names.md) lists each
-variable with its units, its status against the registry, the closest registry name and the SWMM value behind it.
+Names are CSDMS Standard Names (object, `__`, quantity), and since 0.6.0 they are the names the other Northline
+wrappers use for the same quantity (a gage's rain is `atmosphere_water__precipitation_leq-volume_flux` in each). The
+CSDMS registry was last changed in 2016, so all but that one are new names, built by its rules.
+[docs/standard-names.md](docs/standard-names.md) lists each variable with its units, its status against the
+registry, the closest registry name and the SWMM value behind it, and gives the 0.5.0 name each replaced.
 
 Grids are point sets, one per kind of SWMM object, in the order of the `.inp`. `object_ids(grid)` gives the names,
 and `get_object_index(var, name)` gives a name's index. `get_grid_x` and `get_grid_y` give the `.inp`'s map
@@ -266,43 +268,46 @@ coordinates, or NaN where it has none.
 | `subcatchment_water__evaporation_volume_flux` | 0 | m s-1 |
 | `subcatchment_water__infiltration_volume_flux` | 0 | m s-1 |
 | `subcatchment_water__runon_volume_flow_rate`, `..._runoff_volume_flow_rate` | 0 | m3 s-1 |
-| `subcatchment_water__added_volume_flux` (input; with `added_water`) | 0 | m s-1 |
-| `subcatchment_aquifer_water_table__elevation` (NaN without an aquifer) | 0 | m |
+| `subcatchment_water~added__volume_flux` (input; with `added_water`) | 0 | m s-1 |
+| `subcatchment_aquifer_sat-zone_top__elevation` (NaN without an aquifer) | 0 | m |
 | `subcatchment_aquifer_water__volume` (water held in the aquifer) | 0 | m3 |
 | `subcatchment_aquifer_water__deep_percolation_volume_flux` (input), `subcatchment_aquifer_bottom__leakance` (input), `subcatchment_aquifer_bottom_water__hydraulic_head` (input) | 0 | m s-1, s-1, m |
 | `node_water__depth`, `node_water__hydraulic_head` | 1 | m |
 | `node_water__volume` | 1 | m3 |
-| `node_water__total_inflow_volume_flow_rate`, `..._lateral_inflow_...`, `..._outflow_...`, `..._flooding_volume_flow_rate` | 1 | m3 s-1 |
-| `node_water__external_inflow_volume_flow_rate` (input) | 1 | m3 s-1 |
-| `outfall_water__outflow_volume_flow_rate` | 2 | m3 s-1 |
+| `node_water~incoming__volume_flow_rate`, `node_water~incoming~lateral__volume_flow_rate`, `node_water~outgoing__volume_flow_rate`, `node_water__flooding_volume_flow_rate` | 1 | m3 s-1 |
+| `node_water~incoming~external__volume_flow_rate` (input) | 1 | m3 s-1 |
+| `outfall_water__volume_flow_rate` | 2 | m3 s-1 |
 | `outfall_water_<pollutant>__mass_concentration` | 2 | kg m-3 (count m-3) |
 | `outfall_water_<pollutant>__mass_flow_rate` (flow times concentration) | 2 | kg s-1 |
-| `storage_water__volume`, `storage_water__depth` | 3 | m3, m |
-| `storage_water__withdrawal_volume_flow_rate` (input), `storage_water__withdrawal_minimum_depth` (input) | 3 | m3 s-1, m |
-| `rain_gage_water__precipitation_leq-volume_flux` (input) | 4 | m s-1 |
+| `storage-unit_water__volume`, `storage-unit_water__depth` | 3 | m3, m |
+| `storage-unit_water__withdrawal_volume_flow_rate` (input), `storage-unit_water__withdrawal_threshold_depth` (input) | 3 | m3 s-1, m |
+| `atmosphere_water__precipitation_leq-volume_flux` (input) | 4 | m s-1 |
 | `link_water__volume_flow_rate`, `link_water__depth`, `link_water__volume` | 5 | m3 s-1, m, m3 |
-| `drainage_system_water__stored_volume` (nodes and links) | 6 | m3 |
-| `land_surface_water__stored_volume`, `land_surface_snow__stored_water_volume` | 6 | m3 |
+| `drainage-system_water__volume` (nodes and links) | 6 | m3 |
+| `land_surface_water__volume`, `land_surface_snowpack__liquid-equivalent_volume` | 6 | m3 |
 
-**Volumes and masses.** Each comes three ways:
+**Volumes and masses.** Each is a time integral of a rate, and comes three ways:
 
-- as named: since the run's start;
-- with `_since_mark`: since the last `mark()`;
-- with `_last_update`: over the last `update()` or `update_until()`; dropped by `last_update=False`.
+- `..._water__time_integral_of_...`: since the run's start;
+- `..._water__since-mark_time_integral_of_...`: since the last `mark()`;
+- `..._water__last-update_time_integral_of_...`: over the last `update()` or `update_until()`; dropped by
+  `last_update=False`.
+
+The table gives the since-start names. `epaswmm_bmi.windowed(name, SINCE_MARK)` (or `LAST_UPDATE`) gives the others.
 
 | Variable | Grid | Units |
 |---|---|---|
-| `subcatchment_water__{precipitation,runon,evaporation,infiltration,runoff}_volume` | 0 | m3 |
-| `subcatchment_water__added_volume` (with `added_water`) | 0 | m3 |
-| `subcatchment_aquifer_water__{deep_percolation,lateral_outflow}_volume` (0 without an aquifer) | 0 | m3 |
-| `node_water__{total_inflow,lateral_inflow,flooding}_volume` | 1 | m3 |
-| `outfall_water__outflow_volume` | 2 | m3 |
-| `subcatchment_water_<pollutant>__washoff_mass` | 0 | kg (count) |
-| `outfall_water_<pollutant>__outflow_mass` | 2 | kg (count) |
-| `storage_water__{evaporation,exfiltration,withdrawal}_volume` | 3 | m3 |
-| `drainage_system_water__{dry_weather_inflow,wet_weather_inflow,groundwater_inflow,rdii_inflow,external_inflow,flooding,outflow,evaporation,exfiltration,withdrawal}_volume` | 6 | m3 |
-| `land_surface_water__{precipitation,runon,evaporation,infiltration,runoff,lid_drain,snow_removal}_volume` | 6 | m3 |
-| `land_surface_water__added_volume` (with `added_water`) | 6 | m3 |
+| `subcatchment_water__time_integral_of_{precipitation_leq-volume,runon_volume,evaporation_volume,infiltration_volume,runoff_volume}_flow_rate` | 0 | m3 |
+| `subcatchment_water~added__time_integral_of_volume_flow_rate` (with `added_water`) | 0 | m3 |
+| `subcatchment_aquifer_water__time_integral_of_deep_percolation_volume_flow_rate`, `subcatchment_aquifer_water~outgoing~lateral__time_integral_of_volume_flow_rate` (0 without an aquifer) | 0 | m3 |
+| `node_water~incoming__time_integral_of_volume_flow_rate`, `node_water~incoming~lateral__time_integral_of_volume_flow_rate`, `node_water__time_integral_of_flooding_volume_flow_rate` | 1 | m3 |
+| `outfall_water__time_integral_of_volume_flow_rate` | 2 | m3 |
+| `subcatchment_water_<pollutant>__time_integral_of_washoff_mass_flow_rate` | 0 | kg (count) |
+| `outfall_water_<pollutant>__time_integral_of_mass_flow_rate` | 2 | kg (count) |
+| `storage-unit_water__time_integral_of_{evaporation,exfiltration,withdrawal}_volume_flow_rate` | 3 | m3 |
+| `drainage-system_water~incoming~{dry-weather,wet-weather,groundwater,rdii,external}__time_integral_of_volume_flow_rate`, `drainage-system_water~outgoing__time_integral_of_volume_flow_rate`, `drainage-system_water__time_integral_of_{flooding,evaporation,exfiltration,withdrawal}_volume_flow_rate` | 6 | m3 |
+| `land_surface_water__time_integral_of_{precipitation_leq-volume,runon_volume,evaporation_volume,infiltration_volume,runoff_volume,lid-drain_volume,snow-removal_volume}_flow_rate` | 6 | m3 |
+| `land_surface_water~added__time_integral_of_volume_flow_rate` (with `added_water`) | 6 | m3 |
 
 `<pollutant>` is the pollutant's name in lower case, with any run of other characters made a hyphen (`TSS` becomes
 `tss`).
@@ -325,7 +330,7 @@ aquifer's deep percolation for the rest of the run with
     flux + leakance x (water table - head)    (m s-1, positive down)
 
 which SWMM computes and books at each runoff step. A head above the water table sends water up into the aquifer.
-Read back what SWMM booked with `subcatchment_aquifer_water__deep_percolation_volume*`.
+Read back what SWMM booked with `subcatchment_aquifer_water__time_integral_of_deep_percolation_volume_flow_rate`.
 
 ## Performance
 
@@ -341,7 +346,7 @@ variable step, one pollutant), on an Apple silicon Mac:
 | ... the wrapper with `last_update=False` | 0.08 s |
 
 A day at a time costs nothing that matters: the wrapper reads SWMM's totals twice a day. Stepping by `update()`, it
-reads them before every step, so the `*_last_update` volumes are there. `SwmmBmi(last_update=False)` (or
+reads them before every step, so the `last-update_time_integral_of_` totals are there. `SwmmBmi(last_update=False)` (or
 `last_update = false` in the TOML) drops them and stops the reads.
 
 ## Strengths

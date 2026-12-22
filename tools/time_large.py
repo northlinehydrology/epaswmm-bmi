@@ -4,7 +4,7 @@
 
 Two days, dynamic wave with a variable step, one pollutant. Prints SWMM alone and the wrapper run a day at a time
 (mark, update_until midnight, read a day's volume), and the first six hours stepped by update(), with and without
-the *_last_update volumes (README, Performance).
+the last-update_ totals (README, Performance).
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ def main(argv=None) -> int:
         while m.get_current_time() < m.get_end_time():
             m.mark()
             m.update_until(m.next_midnight())
-            m.get_value("outfall_water__outflow_volume_since_mark", out)
+            m.get_value("outfall_water__since-mark_time_integral_of_volume_flow_rate", out)
         m.finalize()
         by_day = time.perf_counter() - t
 

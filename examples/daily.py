@@ -17,12 +17,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from models import write_campus  # noqa: E402
 
-from epaswmm_bmi import SwmmBmi  # noqa: E402
+from epaswmm_bmi import SINCE_MARK, SwmmBmi, windowed  # noqa: E402
 
 
 def day_values(m: SwmmBmi, name: str) -> np.ndarray:
     out = np.empty(m.get_grid_size(m.get_var_grid(name)))
-    return m.get_value(name + "_since_mark", out)
+    return m.get_value(windowed(name, SINCE_MARK), out)
 
 
 def main(flow_units: str = "CMS") -> None:
@@ -37,12 +37,12 @@ def main(flow_units: str = "CMS") -> None:
             m.mark()
             m.update_until(m.next_midnight())
             day += 1
-            rain = day_values(m, "land_surface_water__precipitation_volume")[0]
-            infil = day_values(m, "subcatchment_water__infiltration_volume").sum()
-            evap = day_values(m, "land_surface_water__evaporation_volume")[0]
-            out = day_values(m, "outfall_water__outflow_volume")
-            flood = day_values(m, "node_water__flooding_volume").sum()
-            tss = day_values(m, "outfall_water_tss__outflow_mass").sum()
+            rain = day_values(m, "land_surface_water__time_integral_of_precipitation_leq-volume_flow_rate")[0]
+            infil = day_values(m, "subcatchment_water__time_integral_of_infiltration_volume_flow_rate").sum()
+            evap = day_values(m, "land_surface_water__time_integral_of_evaporation_volume_flow_rate")[0]
+            out = day_values(m, "outfall_water__time_integral_of_volume_flow_rate")
+            flood = day_values(m, "node_water__time_integral_of_flooding_volume_flow_rate").sum()
+            tss = day_values(m, "outfall_water_tss__time_integral_of_mass_flow_rate").sum()
             print(f"{day:>4} {rain:8.1f} {infil:8.1f} {evap:7.1f} {out[0]:8.1f} {out[1]:8.1f} {flood:7.1f} {tss:7.2f}")
         c = m.continuity()
         print("\nrun totals (m3):")

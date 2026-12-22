@@ -49,15 +49,15 @@ def test_grids_and_objects(run):
     x = np.empty(3)
     assert np.all(np.isnan(m.get_grid_x(GRID_SUBCATCH, x)))   # the test model has no map
     np.testing.assert_allclose(value(m, "subcatchment__area"), [2e4, 3e4, 1.5e4], rtol=1e-6)
-    np.testing.assert_allclose(value(m, "storage_water__volume"), [400.0], rtol=1e-3)
+    np.testing.assert_allclose(value(m, "storage-unit_water__volume"), [400.0], rtol=1e-3)
 
 
 def test_value_at_indices(run):
     m = run("CFS")
     m.update_until(9 * 3600)
-    full = value(m, "node_water__total_inflow_volume_flow_rate")
+    full = value(m, "node_water~incoming__volume_flow_rate")
     out = np.empty(2)
-    m.get_value_at_indices("node_water__total_inflow_volume_flow_rate", out, np.array([4, 0]))
+    m.get_value_at_indices("node_water~incoming__volume_flow_rate", out, np.array([4, 0]))
     np.testing.assert_array_equal(out, full[[4, 0]])
 
 
@@ -140,16 +140,16 @@ def test_inflow_holds_until_set_again(run):
     m.set_value_at_indices(INPUT_INFLOW, np.array([j]), np.array([0.02]))
     m.mark()
     m.update_until(86400)
-    day1 = value(m, "drainage_system_water__external_inflow_volume_since_mark")[0]
+    day1 = value(m, "drainage-system_water~incoming~external__since-mark_time_integral_of_volume_flow_rate")[0]
     m.mark()
     m.update_until(2 * 86400)
-    day2 = value(m, "drainage_system_water__external_inflow_volume_since_mark")[0]
+    day2 = value(m, "drainage-system_water~incoming~external__since-mark_time_integral_of_volume_flow_rate")[0]
     assert day2 == pytest.approx(0.02 * 86400, rel=1e-12)    # held all day
     assert day1 == pytest.approx(0.02 * 86400 - 0.02 * 15, rel=1e-12)  # ramped in over the first step
     m.set_value_at_indices(INPUT_INFLOW, np.array([j]), np.array([0.0]))
     m.mark()
     m.update_until(3 * 86400)
-    day3 = value(m, "drainage_system_water__external_inflow_volume_since_mark")[0]
+    day3 = value(m, "drainage-system_water~incoming~external__since-mark_time_integral_of_volume_flow_rate")[0]
     assert day3 == pytest.approx(0.02 * 15, rel=1e-12)       # ramped out over the first step
     # the water set entered the node and the system, and nothing else did
     assert day1 + day2 + day3 == pytest.approx(0.02 * 2 * 86400, rel=1e-12)
@@ -182,8 +182,8 @@ def test_negative_inflow_is_refused(run):
         m.set_value_at_indices(INPUT_INFLOW, np.array([0, j]), np.array([0.01, -0.01]))
     np.testing.assert_array_equal(value(m, INPUT_INFLOW), np.zeros(6))
     m.update_until(4 * 3600)
-    assert value(m, "drainage_system_water__external_inflow_volume")[0] == 0.0
-    assert value(m, "node_water__lateral_inflow_volume")[j] == 0.0
+    assert value(m, "drainage-system_water~incoming~external__time_integral_of_volume_flow_rate")[0] == 0.0
+    assert value(m, "node_water~incoming~lateral__time_integral_of_volume_flow_rate")[j] == 0.0
 
 
 def _open_files() -> set[str] | None:
@@ -277,7 +277,7 @@ def test_names_outside_ascii(tmp_path, encoding):
         assert m.get_grid_x(GRID_NODE, np.empty(6))[j] == 10.0
         assert m.get_grid_y(GRID_NODE, np.empty(6))[j] == 20.0
         m.update_until(86400)
-        assert value(m, "outfall_water_mes__outflow_mass").sum() > 0
+        assert value(m, "outfall_water_mes__time_integral_of_mass_flow_rate").sum() > 0
     finally:
         m.finalize()
 
@@ -290,7 +290,7 @@ def test_initialize_again_on_another_model(tmp_path):
     fresh.finalize()
     m = SwmmBmi()
     m.initialize(str(write_campus(tmp_path / "a", "CMS")))
-    assert "outfall_water_tss__outflow_mass" in m.get_output_var_names()
+    assert "outfall_water_tss__time_integral_of_mass_flow_rate" in m.get_output_var_names()
     m.finalize()
     m.initialize(str(write_campus(tmp_path / "b", "CMS", pollutants=False)))
     try:
@@ -322,7 +322,7 @@ def test_indices_are_checked_before_anything_is_set(run):
     np.testing.assert_array_equal(value(m, INPUT_INFLOW), np.zeros(6))
     m.update()
     # SWMM was given nothing: node J1 (index 0) has only its dry weather flow
-    assert value(m, "drainage_system_water__external_inflow_volume")[0] == 0.0
+    assert value(m, "drainage-system_water~incoming~external__time_integral_of_volume_flow_rate")[0] == 0.0
     m.set_value_at_indices(INPUT_INFLOW, [], [])                  # nothing to set
     m.set_value_at_indices(INPUT_INFLOW, [5], 0.01)              # a list of ints, one value for them all
     assert value(m, INPUT_INFLOW)[5] == 0.01
@@ -352,7 +352,7 @@ def test_gages_sharing_a_series_are_named(tmp_path):
         m.update_until(4 * 3600)                 # RG2 set itself: its own rain from then on
         m.set_value(INPUT_RAIN, np.zeros(2))
         m.update_until(86400)
-        depth = value(m, "subcatchment_water__precipitation_volume") / value(m, "subcatchment__area")
+        depth = value(m, "subcatchment_water__time_integral_of_precipitation_leq-volume_flow_rate") / value(m, "subcatchment__area")
         np.testing.assert_allclose(depth * 1000.0, [40.0, 40.0, 20.0], rtol=1e-9)   # ROOF, LAWN on RG1; LOT on RG2
     finally:
         m.finalize()
@@ -394,8 +394,8 @@ def test_dest_must_match_the_variable(run):
         m.get_value("subcatchment__area", np.empty(3, dtype=int))
     with pytest.raises(TypeError, match="subcatchment__area"):
         m.get_value("subcatchment__area", np.empty(3, dtype=np.float32))
-    with pytest.raises(ValueError, match="drainage_system_water__stored_volume"):
-        m.get_value("drainage_system_water__stored_volume", np.empty(5))
+    with pytest.raises(ValueError, match="drainage-system_water__volume"):
+        m.get_value("drainage-system_water__volume", np.empty(5))
     with pytest.raises(ValueError, match="subcatchment__area"):
         m.get_value("subcatchment__area", np.empty(4))
     with pytest.raises(ValueError, match="subcatchment__area"):
