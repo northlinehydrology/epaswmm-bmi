@@ -1,6 +1,7 @@
 # A nested site in Basin Ledger: design note and a demo
 
-*Proposed November 30, 2026. Nothing has been built in Basin Ledger yet.*
+*Proposed November 30, 2026. Basin Ledger has since built nested SWMM sites (`[[sites]]`, `basinledger[swmm]`);
+the demo proposed here has not been built. Basin Ledger's README describes what it does now.*
 
 [Basin Ledger](https://github.com/northlinehydrology/basinledger) steps a basin's surface model (SWAT+, or a
 NextGen replay), MODFLOW 6 and water users together, one day at a time. Each crossing of a model boundary goes into a
