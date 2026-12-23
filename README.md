@@ -422,7 +422,7 @@ reads them before every step, so the `last-update_time_integral_of_` totals are 
 
 ## Coupling to Basin Ledger
 
-[docs/basinledger-coupling.md](docs/basinledger-coupling.md) proposes how SWMM nests as a site model in Basin
+[docs/basinledger-coupling.md](docs/basinledger-coupling.md) proposed how SWMM nests as a site model in Basin
 Ledger:
 
 - SWMM replaces the surface model on a campus footprint;
@@ -430,7 +430,9 @@ Ledger:
 - each outfall's volume and loads enter the receiving channel as one ledger exchange;
 - infiltration goes to MODFLOW 6 cells.
 
-It also proposes a demo on a campus in the Plaster Creek example. Nothing has been built in Basin Ledger yet.
+Basin Ledger has since built this as nested sites (`[[sites]]`, `basinledger[swmm]`; see its
+[README](https://github.com/northlinehydrology/basinledger#readme)). The note's proposed demo on a campus in the
+Plaster Creek example has not been built.
 
 ## Tests
 
