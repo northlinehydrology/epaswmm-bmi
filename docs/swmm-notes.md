@@ -69,6 +69,14 @@ There is none for a pollutant's units or for map coordinates either; the wrapper
   differs from the rate times the day by half a step times the change. The change comes back when the rate changes
   again, so the run's total is exact (`test_inflow_holds_until_set_again`). A ledger books what SWMM took, read back
   from `drainage-system_water~incoming~external__since-mark_time_integral_of_volume_flow_rate`. The half-step difference is water in transit.
+  That total holds the `.inp`'s own `[INFLOWS]` too, in one sum; what SWMM took of each inflow set is told apart by
+  the ramp's length (The step a set inflow ramps over, below).
+- **An `[INFLOWS]` time series** is read at each routing step's start and taken as the inflow at its end
+  (`routing_execute` takes `currentDate` from `NewRoutingTime` before the clock moves), so the series is booked one routing step late:
+  a step up at midnight enters over the day's first step. A constant rate is exact.
+- **A node's external inflow under 1e-5 cfs** (`FLOW_TOL`; 2.83e-7 m3/s, 0.024 m3 a day) is taken as none
+  (`addExternalInflows`: the `.inp`'s inflow and the set one are added first). A coupler holds such water back and
+  sets it once it adds up to more (`test_an_inflow_under_swmms_tolerance_enters_nothing`).
 
 - **A negative inflow set at a node** is taken from the node whether or not the node holds that water. At a dry node
   the water taken doesn't exist. In the test campus, −0.05 m3/s at the dry junction J3 for the first 4 hours gave the
@@ -198,6 +206,44 @@ nothing changes.
   change to the solver.
 - **`IGNORE_RAINFALL YES`** sets every gage's rain to 0, the water's gages too, and is refused.
 - **Windows and other swmm-toolkit versions,** as for the aquifers.
+
+## The step a set inflow ramps over (Dec 25, 2026)
+
+Asked by Basin Ledger for a site whose `.inp` has `[INFLOWS]` of its own and takes other water at its nodes: SWMM
+books both in one total (`massbal`'s external inflow), so what it took of the water set has to be computed, and with
+a variable routing step that needs the length of one step.
+
+- **What SWMM takes.** A rate set at a node before a step of length h is the node's inflow at that step's end, and
+  SWMM books the mean of the step's old and new rates. Over a time T after the set it takes in
+  `q1 * T - (q1 - q0) * h / 2`. `node_water~incoming~external__ramp_duration` is h, per node: the routing step that
+  followed its last set.
+- **A fixed step.** h is `ROUTING_STEP`, or the stride's length where an `update_until` (or a piece of added water,
+  or the run) ends sooner. Nothing is measured and the stepping doesn't change.
+- **A variable step.** SWMM picks each step from the flow at its start (`dynwave_getRoutingStep`), inside
+  `swmm_stride`, and swmm-toolkit reports none of them. With `inflow_ramp` the wrapper takes the first step after a
+  set with `swmm_step` and reads `NewRoutingTime` before and after (whole milliseconds, as SWMM floors a variable
+  step). The rest of the way goes by `swmm_stride`.
+- **The same steps.** `swmm_stride` is a loop of `swmm_step` under a routing duration of its own
+  (`RoutingDuration`, not exported), which it sets from `TotalDuration` and the stride's seconds as it starts, and
+  back to `TotalDuration` as it ends. So before the step alone the wrapper lowers `TotalDuration` to the target and
+  strides 0 seconds, which runs no step (`NewRoutingTime` is not below the duration) and leaves `RoutingDuration`
+  at the target; a stride shorter than `ROUTING_STEP` caps `RouteStep` at its whole seconds, and the wrapper does
+  the same for its step. After the last stride it puts `TotalDuration` back and strides 0 seconds again, so
+  `update()` still steps. The steps are then the ones a single stride takes
+  (`test_timing_the_step_is_the_same_run`: every output the same to the bit).
+- **What changes.** The rest strides from a time that isn't whole seconds, and only `TotalDuration` ends a stride
+  there. `runoff_execute` cuts its step at `TotalDuration` too, so a runoff step that would have crossed the target
+  ends on it (Two clocks). Beside added water every piece already ends that way, and the run is the same to the
+  bit (`test_beside_added_water`). Otherwise it is a slightly different run of the same model, as a cut routing
+  step is; over the test campus's three days each outfall's volume agrees to 1e-6.
+- **The stride of 0 seconds** calls `saveResults` once more. With point results that saves nothing (the reporting
+  time has passed the clock). With `[REPORT] AVERAGES YES` it would add the current state to the averages a second
+  time, so the ramp isn't offered there, with a warning.
+- **Checked** against SWMM's external inflow on the campus through its storms, with a Courant factor of 0.75 and of
+  0.1: period by period the rates set less their changes times half the ramp are SWMM's total to 1e-9, where the
+  routing step in the ramp's place is off by more than 1e-4 m3 (`test_variable_step_what_swmm_took`).
+- **Not timed:** a variable step without `inflow_ramp` (the variable isn't offered), and on Windows or another
+  swmm-toolkit version, as for the aquifers. A withdrawal needs a fixed step, so its step is the ramp.
 
 ## Per-object totals against the system's
 

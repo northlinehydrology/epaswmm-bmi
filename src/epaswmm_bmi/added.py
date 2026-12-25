@@ -73,6 +73,52 @@ def run_copy(text: str, names: list[str], series: str) -> str:
     return text.rstrip("\n") + "\n" + "\n".join(lines)
 
 
+def steps_library() -> tuple[C.CDLL | None, str]:
+    """libswmm5 with the three values a routing step taken alone needs (``Steps``), or None and why not."""
+    lib = _gw._LIB
+    if lib is None:
+        return None, _gw.WHY_NOT
+    try:
+        for sym in ("TotalDuration", "NewRoutingTime", "RouteStep"):
+            getattr(lib, sym)
+    except AttributeError as e:
+        return None, f"libswmm5 doesn't export SWMM's clock ({e})"
+    return lib, ""
+
+
+class Steps:
+    """SWMM's routing clock, its duration and its routing step on the model swmm-toolkit has open, for a routing step
+    taken alone and timed (docs/swmm-notes.md, The step a set inflow ramps over). Milliseconds since the start, as
+    SWMM keeps them; the step in seconds."""
+
+    def __init__(self):
+        lib, why = steps_library()
+        if lib is None:
+            raise RuntimeError(why)
+        self._total = C.c_double.in_dll(lib, "TotalDuration")
+        self._routing = C.c_double.in_dll(lib, "NewRoutingTime")
+        self._route = C.c_double.in_dll(lib, "RouteStep")
+
+    @property
+    def total(self) -> float:
+        return self._total.value
+
+    @total.setter
+    def total(self, ms: float) -> None:
+        self._total.value = ms
+
+    @property
+    def route(self) -> float:
+        return self._route.value
+
+    @route.setter
+    def route(self, seconds: float) -> None:
+        self._route.value = seconds
+
+    def routing_time(self) -> float:
+        return self._routing.value
+
+
 class Clock:
     """SWMM's clocks and the gage calls on the model swmm-toolkit has open. Milliseconds since the start, as SWMM
     keeps them."""

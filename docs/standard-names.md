@@ -48,11 +48,12 @@ in MG/L and E. coli in #/L has `outfall_water_tss__mass_concentration` and
 `outfall_water_ecoli__number_concentration`. Up to 0.5.0 a count pollutant had the mass names with count units.
 
 Some variables are offered only in some models (README, Variables): the aquifer variables where the model has
-`[GROUNDWATER]` and the hooks load (not on Windows); the added water with `added_water`; node lateral inflow and
+`[GROUNDWATER]` and the hooks load (not on Windows); the added water with `added_water`; a set inflow's ramp with a
+fixed routing step, or with `inflow_ramp` (not on Windows with a variable step); node lateral inflow and
 flooding totals, storage losses and outfall loads only in a model with links; the `last-update_` totals unless
 `last_update=False`; nothing on a grid with no objects.
 
-There are 147 names: 1 on the registry, 146 new.
+There are 148 names: 1 on the registry, 147 new.
 
 | BMI name | in/out | units | status | closest registry name | model variable | meaning |
 |---|---|---|---|---|---|---|
@@ -76,6 +77,7 @@ There are 147 names: 1 on the registry, 146 new.
 | `node_water~outgoing__volume_flow_rate` | out | m3 s-1 | new | `model_grid_cell_water~outgoing__volume_flow_rate` | `node_get_result(TOTAL_OUTFLOW)` | Outflow from the node into its links. |
 | `node_water__flooding_volume_flow_rate` | out | m3 s-1 | new |  | `node_get_result(FLOOD)` | Water overflowing the node (lost or ponded, as the model sets). |
 | `node_water~incoming~external__volume_flow_rate` | in | m3 s-1 | new |  | `node_set_total_inflow` | Inflow put into the node, on top of any inflow the `.inp` gives it. Holds until set again. |
+| `node_water~incoming~external__ramp_duration` | out | s | new | `model__time_step` | wrapper: the length of the routing step after the node's inflow was last set (`RouteStep`, or `NewRoutingTime` across a step taken alone) | How long SWMM took to bring the node's set inflow from its old rate to the new. Over a time after a set SWMM takes in the rate times the time, less the change of rate times half this. NaN until the node's inflow is set and SWMM has stepped. With a variable routing step, only with `inflow_ramp`. |
 | `outfall_water__volume_flow_rate` | out | m3 s-1 | new | `basin_outlet_water_x-section__volume_flow_rate` | `node_get_result(TOTAL_INFLOW)` at the outfall | Water leaving the system through the outfall. |
 | `outfall_water_<pollutant>__mass_concentration` | out | kg m-3 | new | `channel_water_sediment~suspended__mass_concentration` | `node_get_pollutant(QUALITY)` at the outfall | The pollutant's mass concentration in the outfall's water. A pollutant in MG/L or UG/L. |
 | `outfall_water_<pollutant>__number_concentration` | out | count m-3 | new |  | `node_get_pollutant(QUALITY)` at the outfall | The pollutant's number concentration in the outfall's water. A count pollutant (#/L). |
