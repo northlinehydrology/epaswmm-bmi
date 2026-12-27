@@ -24,4 +24,4 @@ __all__ = [
     "SwmmBmi", "Units", "INPUT_INFLOW", "INPUT_RAIN", "INPUT_ADDED", "INPUT_WITHDRAWAL", "INPUT_FLOOR", "INPUT_DEEP_FLUX",
     "INPUT_LEAKANCE", "INPUT_BOTTOM_HEAD", "INFLOW_RAMP", "SINCE_MARK", "LAST_UPDATE", "windowed",
 ]
-__version__ = "0.6.0"
+__version__ = "0.7.0"
