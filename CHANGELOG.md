@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 (2026-12-27)
 
 - New: `node_water~incoming~external__ramp_duration` (s, per node), the length of the routing step that followed a
   node's last set inflow. SWMM brings a set inflow in over that step, so over a time after the set it takes in the
