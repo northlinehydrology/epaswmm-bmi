@@ -32,9 +32,10 @@ def run(tmp_path):
         m.finalize()
 
 
-# NaN where a subcatchment has no aquifer (the water table), or until set (the head under an aquifer)
+# NaN where a subcatchment has no aquifer (the water table), or until set (the head under an aquifer; the step a
+# node's set inflow ramped over)
 NAN_WITHOUT_AQUIFER = ("subcatchment_aquifer_sat-zone_top__elevation",)
-NAN_UNTIL_SET = ("subcatchment_aquifer_bottom_water__hydraulic_head",)
+NAN_UNTIL_SET = ("subcatchment_aquifer_bottom_water__hydraulic_head", "node_water~incoming~external__ramp_duration")
 
 
 def finite(m: SwmmBmi, name: str, v: np.ndarray) -> bool:

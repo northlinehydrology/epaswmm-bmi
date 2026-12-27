@@ -54,6 +54,9 @@ def windowed(name: str, window: str) -> str:
     return name.replace(TOTAL, f"__{window}time_integral_of_", 1)
 
 INPUT_INFLOW = "node_water~incoming~external__volume_flow_rate"
+# how long SWMM took to bring a node's set inflow from its old rate to the new: the routing step that followed the
+# set, s (docs/swmm-notes.md, The step a set inflow ramps over). NaN until a node's inflow is set and SWMM has stepped
+INFLOW_RAMP = "node_water~incoming~external__ramp_duration"
 INPUT_RAIN = "atmosphere_water__precipitation_leq-volume_flux"
 # a storage unit's withdrawal (docs/swmm-notes.md, Withdrawals from a storage unit): the rate asked (m3 s-1), taken
 # only while the unit is above its minimum depth (m)
@@ -114,6 +117,7 @@ class SwmmBmi(Bmi):
         last_update = true        # optional: false drops the last-update_ totals
         added_water = ["LAWN"]    # optional: subcatchments that take subcatchment_water~added__volume_flux
                                   # (true: every subcatchment)
+        inflow_ramp = true        # optional: with a variable routing step, time the step after each set inflow
 
     Time is in seconds since the model's START_DATE and START_TIME. ``update``
     takes one SWMM routing step; ``update_until(t)`` lands exactly on ``t``
@@ -131,16 +135,27 @@ class SwmmBmi(Bmi):
     .inp with a gage of its own for each, and its runoff clock stops wherever
     the wrapper's does (docs/swmm-notes.md, Water added on a subcatchment).
     Without it SWMM steps as it does alone.
+
+    ``inflow_ramp`` matters only with a variable routing step. SWMM brings an
+    inflow set at a node in over the routing step that follows, and
+    ``node_water~incoming~external__ramp_duration`` is that step's length.
+    With a fixed step it is always offered. With a variable step it is offered
+    only with ``inflow_ramp``: the wrapper then takes the first routing step
+    after a set alone, to time it, and SWMM's runoff clock ends with its
+    routing clock at that ``update_until``'s time (docs/swmm-notes.md, The step
+    a set inflow ramps over).
     """
 
     _name = "EPA SWMM 5 (epaswmm-bmi)"
 
-    def __init__(self, last_update: bool = True, added_water: bool | list[str] | None = None):
+    def __init__(self, last_update: bool = True, added_water: bool | list[str] | None = None,
+                 inflow_ramp: bool = False):
         self._open = False
         self._initialized = False          # stays true after finalize: the model's metadata can still be read
         self._vars: dict[str, _Var] = {}
         self._track_last_update = last_update
         self._added_asked = added_water
+        self._ramp_asked = bool(inflow_ramp)
         self._run_inp: Path | None = None
 
     # ------------------------------------------------------------------ setup
@@ -163,6 +178,7 @@ class SwmmBmi(Bmi):
             self._write_report = bool(cfg.get("report", True))
             self._track_last_update = bool(cfg.get("last_update", self._track_last_update))
             self._added_asked = cfg.get("added_water", self._added_asked)
+            self._ramp_asked = bool(cfg.get("inflow_ramp", self._ramp_asked))
         else:
             inp = cfg_path.resolve()
             run_dir = inp.parent
@@ -313,11 +329,81 @@ class SwmmBmi(Bmi):
         self._rain_set = np.zeros(self._n[GRID_GAGE], dtype=bool)
         self._open_aquifers()
         self._open_added()
+        self._open_ramp()
         self._define_vars()
         self._cache = None
         self._start_snap = self._snapshot()
         self._mark_snap = self._start_snap
         self._before = self._start_snap
+
+    def _open_ramp(self) -> None:
+        """The step a set inflow ramps over (docs/swmm-notes.md): known with a fixed routing step; with a variable
+        one, timed where asked (inflow_ramp) and SWMM's clock can be reached."""
+        n = self._n[GRID_NODE]
+        self._ramp = np.full(n, np.nan)             # per node: the routing step after its inflow was last set, s
+        self._ramp_pending = np.zeros(n, dtype=bool)  # set since SWMM last stepped
+        self._variable = _inp.variable_step(self._sections)
+        self._steps = None                          # SWMM's clock, where a step is taken alone
+        self._ramp_on = not self._variable
+        if not (self._variable and self._ramp_asked):
+            return
+        why = _add.steps_library()[1]
+        if not why and _inp.averaged_report(self._sections):
+            # the routing duration is brought up to date by a stride of no seconds, which saves no results but
+            # would add the current state to SWMM's averages once more
+            why = "the model reports averages ([REPORT] AVERAGES YES)"
+        if why:
+            warnings.warn(f"inflow_ramp: {INFLOW_RAMP} isn't offered with {self.inp_path.name}'s variable routing "
+                          f"step: {why}", stacklevel=5)
+            return
+        self._steps = _add.Steps()
+        self._steps_end = self._steps.total
+        self._ramp_on = True
+
+    def _ramp_took(self, seconds: float) -> None:
+        """The routing step just run was the first since these nodes' inflows were set."""
+        self._ramp[self._ramp_pending] = seconds
+        self._ramp_pending[:] = False
+
+    def _first_step(self, stop: float) -> None:
+        """One routing step alone, timed: the step a stride to ``stop`` (ms; SWMM's TotalDuration is there) would
+        start with. SWMM's own copy of the duration follows TotalDuration only as a stride ends, so a stride of no
+        seconds brings it there first; it runs no step. A stride shorter than the routing step caps the step at
+        its whole seconds (swmm_stride), and so does this."""
+        c = self._steps
+        now = c.routing_time()
+        S.swmm_stride(0)
+        route = c.route
+        n = max(1, math.ceil((stop - now) / 1000.0 - 1e-9))
+        if n < route:
+            c.route = float(n)
+        try:
+            S.swmm_step()
+        finally:
+            c.route = route
+        ms = c.routing_time() - now
+        if ms <= 0.0:
+            raise RuntimeError(f"SWMM didn't advance from {now / 1000.0} s")
+        whole = round(ms)                 # a variable step is whole milliseconds (dynwave_getRoutingStep)
+        self._ramp_took((whole if abs(ms - whole) < 1e-3 else ms) / 1000.0)
+
+    def _timed_until(self, time: float) -> None:
+        """Run to ``time`` (s) with the first routing step taken alone and timed (a variable step, inflows set since
+        the last step): the same routing steps as one stride there. SWMM's TotalDuration is lowered to ``time``
+        for it, since the rest strides from a time that isn't whole seconds, so a runoff step ends there too."""
+        c = self._steps
+        stop = min(time * 1000.0, self._steps_end)
+        c.total = stop
+        try:
+            self._first_step(stop)
+            left = (stop - c.routing_time()) / 1000.0
+            if left > 1e-9:
+                S.swmm_stride(max(1, math.ceil(left - 1e-9)))
+        finally:
+            c.total = self._steps_end
+        S.swmm_stride(0)                  # SWMM's copy of the duration back at the run's, so update() still steps
+        self._t = c.routing_time() / 1000.0
+        self._cache = None
 
     def _open_aquifers(self) -> None:
         """The aquifer hooks (groundwater.py), where the model has aquifers and the hooks load."""
@@ -548,6 +634,8 @@ class SwmmBmi(Bmi):
         v["node_water~outgoing__volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.TOTAL_OUTFLOW, u.flow))
         v["node_water__flooding_volume_flow_rate"] = _Var(GRID_NODE, "m3 s-1", node(N.FLOOD, u.flow))
         v[INPUT_INFLOW] = _Var(GRID_NODE, "m3 s-1", lambda: self._inflow.copy())
+        if self._ramp_on:
+            v[INFLOW_RAMP] = _Var(GRID_NODE, "s", lambda: self._ramp.copy())
 
         v["outfall_water__volume_flow_rate"] = _Var(
             GRID_OUTFALL, "m3 s-1", node(N.TOTAL_INFLOW, u.flow, self._outfalls)
@@ -830,8 +918,12 @@ class SwmmBmi(Bmi):
         if self._withdrawing():
             self._withdrawal_step(self._route_step)
             return
+        before = self._t if self._steps is None else self._steps.routing_time() / 1000.0
         days = S.swmm_step()
         self._advance(days)
+        if self._ramp_pending.any():
+            after = self._t if self._steps is None else self._steps.routing_time() / 1000.0
+            self._ramp_took(after - before)
 
     def update_until(self, time: float) -> None:
         """Run to ``time`` (seconds since the start), landing on it exactly.
@@ -866,9 +958,13 @@ class SwmmBmi(Bmi):
         elif self._withdrawing():  # a routing step at a time, each unit's withdrawal held to what it has
             while time - self._t > 1e-6:
                 self._withdrawal_step(min(self._route_step, time - self._t))
+        elif self._ramp_pending.any() and self._steps is not None:
+            self._timed_until(time)       # a variable step: the first one alone, timed
         else:
             days = S.swmm_stride(int(n))
             self._advance(days)
+            if self._ramp_pending.any():  # a fixed step, cut where the stride is shorter; unknown if it varies
+                self._ramp_took(math.nan if self._variable else min(self._route_step, float(n)))
         if abs(self._t - time) > 1e-3:
             raise RuntimeError(f"SWMM stopped at {self._t} s, not {time} s")
         self._t = float(time)
@@ -901,6 +997,8 @@ class SwmmBmi(Bmi):
         self._withdrawn += 0.5 * (self._wd_now + q) * dt
         self._wd_now = q
         self._advance(days)
+        if self._ramp_pending.any():      # a withdrawal's step is one fixed routing step
+            self._ramp_took(dt)
 
     def _advance(self, days: float) -> None:
         if self._add is not None:            # the run may stop short of its end (_added_until)
@@ -940,7 +1038,15 @@ class SwmmBmi(Bmi):
                     while c.routing_time() < stop - 1e-6:
                         self._withdrawal_step(min(self._route_step, (stop - c.routing_time()) / 1000.0))
                 else:
-                    S.swmm_stride(max(1, math.ceil((stop - now) / 1000.0 - 1e-9)))
+                    if self._ramp_pending.any():
+                        if self._steps is not None:        # a variable step: the piece's first one alone, timed
+                            self._first_step(stop)
+                        else:
+                            self._ramp_took(math.nan if self._variable
+                                            else min(self._route_step, (stop - now) / 1000.0))
+                    left = (stop - c.routing_time()) / 1000.0
+                    if left > 1e-9:
+                        S.swmm_stride(max(1, math.ceil(left - 1e-9)))
             finally:
                 c.total = self._end_ms
             ran = (c.routing_time() - now) / 1000.0
@@ -1180,6 +1286,7 @@ class SwmmBmi(Bmi):
                 S.node_set_total_inflow(int(i), self.units.to_flow(float(q)))
                 self._inflow[i] = q
                 self._inflow_set[i] = True
+                self._ramp_pending[i] = True     # SWMM ramps to it over its next routing step
         elif name == INPUT_RAIN:
             for i, r in zip(inds, src):
                 S.raingage_set_precipitation(int(i), self.units.to_rain_rate(float(r)))

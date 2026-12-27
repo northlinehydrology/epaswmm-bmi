@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- New: `node_water~incoming~external__ramp_duration` (s, per node), the length of the routing step that followed a
+  node's last set inflow. SWMM brings a set inflow in over that step, so over a time after the set it takes in the
+  rate times the time less the change of rate times half the ramp. With it a coupler books what SWMM took of each
+  inflow it set where SWMM's one external inflow total holds more: the `.inp`'s own `[INFLOWS]`, or several set
+  inflows booked apart. NaN until a node's inflow is set and SWMM has stepped.
+  - With a fixed routing step it is the step (shorter where a stride ends sooner), always offered; the stepping is
+    as before.
+  - With a variable step it is offered with `inflow_ramp` (the constructor or the TOML), on swmm-toolkit 0.17.0 on
+    Linux and macOS: the first routing step after a set is taken alone and timed from SWMM's clock
+    (`NewRoutingTime`), then the run strides on. The routing steps are the ones a single stride takes. SWMM's
+    runoff clock ends with its routing clock at that `update_until`'s time (`TotalDuration` lowered for it), as with
+    `added_water`: beside added water the run is the same to the bit; otherwise a runoff step that would have
+    crossed that time ends there. Not offered with `[REPORT] AVERAGES YES`. Without `inflow_ramp` nothing changes.
+  - Checked on the campus through its storms with Courant factors 0.75 and 0.1: SWMM's external inflow is the rates
+    set less their changes times half the ramp to 1e-9, period by period (docs/swmm-notes.md, The step a set inflow
+    ramps over).
+- Notes: SWMM takes a node's external inflow under 1e-5 cfs as none, and reads an `[INFLOWS]` series one routing
+  step late (docs/swmm-notes.md, How SWMM integrates).
+
 ## 0.6.0 (2026-12-22)
 
 - Renamed: the variables are CSDMS Standard Names, the same ones the other Northline wrappers use for the same

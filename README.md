@@ -162,6 +162,7 @@ inp = "campus.inp"
 run_dir = "runs/a"      # campus.rpt and campus.out go here
 report = true           # SWMM's report at finalize (the default)
 last_update = true      # false drops the last-update_ totals (see Performance)
+inflow_ramp = true      # with a variable routing step: time the step after each set inflow (Inflow at a node)
 ```
 
 `examples/daily.py` runs the test campus a day at a time and prints each day's water:
@@ -189,7 +190,22 @@ m.get_value("drainage-system_water~incoming~external__since-mark_time_integral_o
   a dry node it makes water; the wrapper refuses it, as it refuses negative rain.
 - SWMM ramps a change in over one routing step, so a day's volume differs from the rate times the day by half a
   step times the change. The difference comes back when the rate changes again.
-- Book what SWMM took, not what was set.
+- Book what SWMM took, not what was set. Where the set inflow is all of the system's external inflow, that is
+  `drainage-system_water~incoming~external__time_integral_of_volume_flow_rate`. Where the `.inp` has `[INFLOWS]` of
+  its own, or several inflows are set and each is booked apart, it is each rate times the time less its change times
+  half of `node_water~incoming~external__ramp_duration`: the length of the routing step that followed the set (s; NaN
+  until a node's inflow is set and SWMM has stepped). SWMM's total less the set inflows' part is then the `.inp`'s
+  own.
+- With a fixed routing step the ramp is the step (shorter where an `update_until` ends sooner) and is always
+  offered. With a variable step it is offered with `inflow_ramp` (`SwmmBmi(inflow_ramp=True)`, or the TOML), on
+  swmm-toolkit 0.17.0 on Linux and macOS: the wrapper takes the first routing step after a set alone and reads its
+  length from SWMM's clock, then strides on. The routing steps are the ones a single stride takes. SWMM's runoff
+  clock ends with its routing clock at that `update_until`'s time, as it does with `added_water`, so beside added
+  water the run is the same to the bit, and otherwise a runoff step that would have crossed that time ends there
+  (docs/swmm-notes.md, The step a set inflow ramps over). Not offered where the model reports averages
+  (`[REPORT] AVERAGES YES`).
+- SWMM takes a node's whole external inflow under 1e-5 cfs (2.83e-7 m3/s) as none. Hold such water back and set it
+  once it adds up to more.
 
 **A withdrawal from a storage unit** (`storage-unit_water__withdrawal_volume_flow_rate`, m3/s, and
 `storage-unit_water__withdrawal_threshold_depth`, m; docs/swmm-notes.md, Withdrawals from a storage unit):
@@ -276,6 +292,7 @@ coordinates, or NaN where it has none.
 | `node_water__volume` | 1 | m3 |
 | `node_water~incoming__volume_flow_rate`, `node_water~incoming~lateral__volume_flow_rate`, `node_water~outgoing__volume_flow_rate`, `node_water__flooding_volume_flow_rate` | 1 | m3 s-1 |
 | `node_water~incoming~external__volume_flow_rate` (input) | 1 | m3 s-1 |
+| `node_water~incoming~external__ramp_duration` (a fixed step, or `inflow_ramp`; NaN until set) | 1 | s |
 | `outfall_water__volume_flow_rate` | 2 | m3 s-1 |
 | `outfall_water_<pollutant>__mass_concentration` (`__number_concentration` for a count pollutant) | 2 | kg m-3 (count m-3) |
 | `outfall_water_<pollutant>__mass_flow_rate` (`__number_flow_rate`; flow times concentration) | 2 | kg s-1 (count s-1) |
@@ -478,6 +495,7 @@ Two more sets of models, so the tests aren't only on a model written for them:
 | `test_balance.py` | The run's balance against SWMM's continuity report, in all six flow units. The residual reproduces SWMM's error. Objects sum to system totals. Six-unit agreement. Daily volumes sum to the run's. Rates times area and step sum to the volumes. Storage losses against the system's terms, with a fixed and a variable step |
 | `test_units.py` | Each conversion. A set inflow and set rain are the same water in all six units. Set rain is the same depth on INTENSITY, VOLUME and CUMULATIVE gages |
 | `test_stepping.py` | Midnight landings with a 37 s step and with a variable step. Step-by-step equals day-by-day. Drainage volumes split exactly at midnight. The runoff clock. Bad times |
+| `test_inflow_ramp.py` | The step a set inflow ramps over: the routing step with a fixed step (37 s, a cut stride, one step, beside a withdrawal); with a variable step, timed, and SWMM's external inflow is the rates set less their changes times half of it to 1e-9 through the storms, where the routing step in its place is off; the timed run is the stride's own steps to the bit (beside added water, the same run); an inflow under SWMM's tolerance enters nothing; TOML; refusals |
 | `test_quality.py` | Loads equal flow times concentration summed over the steps, to 1e-11. Loads against SWMM's outfall table |
 | `test_models.py` | On the winter campus and the seven public models: the balance against SWMM's report, the residual against SWMM's error, daily sums, objects against the system, outfall and washoff loads against SWMM's tables, no variables on empty grids, and models without links |
 | `test_bmi.py` | Every variable reads. Grids, indices, errors, TOML config, inputs that hold. Inputs and indices checked before anything is set. A model SWMM refuses, or a failed `initialize`, leaves SWMM closed. Names outside ASCII, gages sharing a series, long paths, calls before `initialize` |

@@ -59,6 +59,14 @@ def variable_step(sections: dict[str, list[list[str]]]) -> bool:
     return opts.get("FLOW_ROUTING", "KINWAVE").upper() == "DYNWAVE" and courant > 0.0
 
 
+def averaged_report(sections: dict[str, list[list[str]]]) -> bool:
+    """Whether SWMM saves averaged results over each reporting step ([REPORT] AVERAGES YES; the default is NO)."""
+    for row in sections.get("REPORT", []):
+        if len(row) >= 2 and row[0].upper() == "AVERAGES":
+            return row[1].upper() == "YES"
+    return False
+
+
 def pollutant_units(sections: dict[str, list[list[str]]]) -> dict[str, str]:
     """Pollutant name -> concentration units (MG/L, UG/L or #/L)."""
     out = {}
